@@ -29,5 +29,7 @@ pub mod geotag;
 pub mod hash;
 pub mod paths;
 pub mod scoring;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod search;
 pub mod sidecar;
 pub mod worker_pool;

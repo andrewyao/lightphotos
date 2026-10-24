@@ -55,6 +55,8 @@ pub enum Command {
     Rotate(RotateParams),
     #[serde(rename = "photo.score")]
     Score(PhotosParams),
+    #[serde(rename = "photo.index")]
+    Index(PhotosParams),
     #[serde(rename = "develop.set")]
     Develop(DevelopParams),
     #[serde(rename = "develop.reset")]
@@ -574,6 +576,7 @@ fn apply_to_record(
         | Command::Navigate(_)
         | Command::AutoTone(_)
         | Command::Score(_)
+        | Command::Index(_)
         | Command::CopySettings(_)
         | Command::PasteSettings(_)
         | Command::Preset(_)
@@ -1095,6 +1098,7 @@ impl Command {
             Label(_) => "photo.label",
             Rotate(_) => "photo.rotate",
             Score(_) => "photo.score",
+            Index(_) => "photo.index",
             Develop(_) => "develop.set",
             Reset(_) => "develop.reset",
             AutoTone(_) => "develop.auto",
@@ -1128,7 +1132,7 @@ impl Command {
             }
             OpenFolder(_) | NewCatalog(_) | OpenCatalog(_) | SwitchCatalog(_) | View(_)
             | Zoom(_) | Filter(_) | Sort(_) | Select(_) | Navigate(_) | CopySettings(_)
-            | SavePreset(_) | AddPresetFolder(_) | Export(_) => false,
+            | SavePreset(_) | AddPresetFolder(_) | Export(_) | Index(_) => false,
         }
     }
 
@@ -1141,7 +1145,7 @@ impl Command {
             Label(p) => Some(&p.photos),
             Rotate(p) => Some(&p.photos),
             Develop(p) => Some(&p.photos),
-            Reset(p) | AutoTone(p) | Score(p) | PasteSettings(p) => Some(&p.photos),
+            Reset(p) | AutoTone(p) | Score(p) | Index(p) | PasteSettings(p) => Some(&p.photos),
             Monochrome(p) => Some(&p.photos),
             Crop(p) => Some(&p.photos),
             AddMask(p) => Some(&p.photos),
@@ -1200,6 +1204,11 @@ impl Command {
             Rotate(_) => ("Rotate 90 degrees.", true),
             Score(_) => (
                 "Score each photo's quality, as Actions > Score photos does. macOS only.",
+                false,
+            ),
+            Index(_) => (
+                "Index each photo for search, as Index for Search does. The first run \
+                 asks to download the search model.",
                 false,
             ),
             Develop(_) => (
@@ -1335,6 +1344,7 @@ impl Command {
                 photos: Photos::Selected,
             }),
             Command::Score(PhotosParams { photos: some() }),
+            Command::Index(PhotosParams { photos: some() }),
             Command::Develop(DevelopParams {
                 controls,
                 photos: Photos::Selected,

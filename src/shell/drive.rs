@@ -512,6 +512,11 @@ impl std::fmt::Display for ParseError {
 }
 
 pub(crate) fn run(args: Args) -> i32 {
+    // Read before the settings directory moves: the run shares the person's
+    // search models, which are pinned and hashed, rather than downloading them.
+    if let Some(models) = crate::app::models_dir() {
+        crate::app::override_models_dir(models);
+    }
     let config_dir = std::env::temp_dir().join(format!("lightphotos-drive-{}", std::process::id()));
     crate::persist::prefs::override_config_dir(config_dir.clone());
     crate::persist::catalog::native::override_default_dir(

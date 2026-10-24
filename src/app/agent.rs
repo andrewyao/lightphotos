@@ -467,6 +467,7 @@ impl App {
             | Command::Label(_)
             | Command::Rotate(_)
             | Command::Score(_)
+            | Command::Index(_)
             | Command::Develop(_)
             | Command::Reset(_)
             | Command::AutoTone(_)

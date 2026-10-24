@@ -162,6 +162,16 @@ pub enum UiAction {
     /// Score the selection's quality. Read-only on the photos, so no confirm.
     ScoreSelection,
     CancelScoring,
+    /// Index the selection for search. The first run asks to download the
+    /// model.
+    #[cfg(not(target_arch = "wasm32"))]
+    IndexSelection,
+    /// The answer to the search model download question.
+    #[cfg(not(target_arch = "wasm32"))]
+    AnswerSearchModel(bool),
+    /// Stop indexing, or the model download.
+    #[cfg(not(target_arch = "wasm32"))]
+    CancelIndexing,
     SetSort(crate::app::GridSort),
     ReverseSort,
     /// Zoom the Loupe to this many screen pixels per source pixel, about
@@ -596,6 +606,8 @@ fn dialogs(ui: &mut egui::Ui, app: &App, out: &mut FrameOutput) {
     help_modal(ui, app, out);
     settings_modal(ui, app, out);
     copy_settings_modal(ui, app, out);
+    #[cfg(not(target_arch = "wasm32"))]
+    modals::search_model_modal(ui, app, out);
 }
 
 /// The "LightPhotos" wordmark and the catalog picker at the left; help, Tour

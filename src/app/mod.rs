@@ -452,10 +452,14 @@ pub(crate) struct App {
     /// threads.
     score_pool: Option<crate::jobs::score::ScorePool>,
     /// The photos a "Score photos" run has left. `None` when none is running.
-    score_job: Option<crate::jobs::score::ScoreJob>,
+    score_job: Option<crate::jobs::photo_job::PhotoJob>,
     /// Geotagging from GPX tracks: the run, its prompts and forms.
     #[cfg(not(target_arch = "wasm32"))]
     geotag: geotag::Geotag,
+    /// "Index for Search": the catalog's index, its worker and the model
+    /// download.
+    #[cfg(not(target_arch = "wasm32"))]
+    search: search::Search,
     /// The export form, its settings and the exports it started.
     exports: export::Exports,
     /// The running version and the newest release known, for the update cue.
@@ -862,6 +866,9 @@ mod nav;
 mod optics;
 mod presets;
 mod score;
+mod search;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use search::{models_dir, override_models_dir};
 mod session;
 mod sort;
 mod state;
@@ -973,6 +980,8 @@ impl App {
             score_job: None,
             #[cfg(not(target_arch = "wasm32"))]
             geotag: geotag::Geotag::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            search: search::Search::default(),
             exports: export::Exports::new(),
             update: {
                 let mut update = crate::update::UpdateState::new();
@@ -1853,6 +1862,12 @@ impl App {
                 ui::UiAction::RequestBulk(kind) => self.request_bulk(kind),
                 ui::UiAction::ScoreSelection => self.score_selection(),
                 ui::UiAction::CancelScoring => self.cancel_scoring(),
+                #[cfg(not(target_arch = "wasm32"))]
+                ui::UiAction::IndexSelection => self.index_selection(),
+                #[cfg(not(target_arch = "wasm32"))]
+                ui::UiAction::AnswerSearchModel(yes) => self.answer_search_model(yes),
+                #[cfg(not(target_arch = "wasm32"))]
+                ui::UiAction::CancelIndexing => self.cancel_indexing(),
                 ui::UiAction::SetSort(sort) => self.set_sort(sort),
                 ui::UiAction::ReverseSort => self.reverse_sort(),
                 ui::UiAction::SetZoom(zoom) => self.set_zoom(zoom),

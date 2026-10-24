@@ -276,6 +276,20 @@ pub fn write_atomic_then(
     before: impl FnOnce() -> std::io::Result<()>,
 ) -> std::io::Result<()> {
     use std::io::Write;
+    write_atomic_with(dest, mode, durable, |file| file.write_all(bytes), before)
+}
+
+/// [`write_atomic_then`] for content too large to hold in memory: `fill`
+/// streams it into the temp file. An error from `fill` removes the temp file
+/// and leaves `dest` as it was.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn write_atomic_with(
+    dest: &Path,
+    mode: Option<u32>,
+    durable: bool,
+    fill: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
+    before: impl FnOnce() -> std::io::Result<()>,
+) -> std::io::Result<()> {
     use std::sync::atomic::{AtomicU32, Ordering};
     static NEXT: AtomicU32 = AtomicU32::new(0);
 
@@ -302,7 +316,7 @@ pub fn write_atomic_then(
             Err(e) => return Err(e),
         }
     };
-    let written = file.write_all(bytes).and_then(|()| {
+    let written = fill(&mut file).and_then(|()| {
         // Flush the data before the rename so the final name never surfaces
         // over blocks the write had not reached on a power loss.
         if durable {

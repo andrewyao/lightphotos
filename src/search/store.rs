@@ -1,0 +1,422 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! The catalog's search index, `search.sqlite` in the catalog directory. It
+//! holds one vector per photo per model, keyed by the photo's path and a
+//! fingerprint of its file, so a photo edited outside the app is indexed
+//! again.
+//!
+//! Every model, prompt or setting that produced a row has a row of its own in
+//! `config`, which never changes. A new model is a new config, and a photo
+//! with no row under the config in use is stale.
+//!
+//! The index is derived data: a file that fails to open as a database is
+//! moved aside and an empty one made in its place.
+
+use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
+
+use rusqlite::{params, Connection, OptionalExtension};
+
+pub const FILE_NAME: &str = "search.sqlite";
+
+/// The schema this code writes, in `PRAGMA user_version`.
+const SCHEMA: i64 = 1;
+
+#[derive(Debug)]
+pub enum StoreError {
+    Sql(rusqlite::Error),
+    Io(std::io::Error),
+    /// A path that isn't valid UTF-8 can't be a key in the index.
+    PathNotUtf8(PathBuf),
+    /// The file is from a newer LightPhotos.
+    NewerSchema(i64),
+}
+
+impl std::fmt::Display for StoreError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            StoreError::Sql(e) => write!(f, "search index: {e}"),
+            StoreError::Io(e) => write!(f, "search index: {e}"),
+            StoreError::PathNotUtf8(p) => {
+                write!(f, "{} has a name the index can't hold", p.display())
+            }
+            StoreError::NewerSchema(v) => {
+                write!(
+                    f,
+                    "the search index was made by a newer LightPhotos (schema {v})"
+                )
+            }
+        }
+    }
+}
+
+impl From<rusqlite::Error> for StoreError {
+    fn from(e: rusqlite::Error) -> Self {
+        StoreError::Sql(e)
+    }
+}
+
+/// A model, prompt or setting, as stored in `config`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ConfigId(i64);
+
+pub struct SearchStore {
+    conn: Connection,
+}
+
+impl SearchStore {
+    /// Opens `<catalog_dir>/search.sqlite`, making it when missing. A file
+    /// that isn't a database we can read is moved aside to
+    /// `search.sqlite.bad-<unix secs>` and a new one started.
+    pub fn open(catalog_dir: &Path) -> Result<Self, StoreError> {
+        let file = catalog_dir.join(FILE_NAME);
+        match Self::open_file(&file) {
+            Err(StoreError::Sql(e)) if is_unreadable(&e) => {
+                let secs = std::time::SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map_or(0, |d| d.as_secs());
+                let mut aside = file.clone().into_os_string();
+                aside.push(format!(".bad-{secs}"));
+                std::fs::rename(&file, &aside).map_err(StoreError::Io)?;
+                for ext in ["-wal", "-shm"] {
+                    let mut side = file.clone().into_os_string();
+                    side.push(ext);
+                    let _ = crate::paths::remove_if_present(Path::new(&side));
+                }
+                Self::open_file(&file)
+            }
+            other => other,
+        }
+    }
+
+    fn open_file(file: &Path) -> Result<Self, StoreError> {
+        let conn = Connection::open(file)?;
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        conn.pragma_update(None, "journal_mode", "WAL")?;
+        Self::with(conn)
+    }
+
+    #[cfg(test)]
+    fn in_memory() -> Self {
+        Self::with(Connection::open_in_memory().unwrap()).unwrap()
+    }
+
+    fn with(conn: Connection) -> Result<Self, StoreError> {
+        let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        if version > SCHEMA {
+            return Err(StoreError::NewerSchema(version));
+        }
+        if version < 1 {
+            conn.execute_batch(
+                "BEGIN;
+                 CREATE TABLE config (
+                     id INTEGER PRIMARY KEY,
+                     kind TEXT NOT NULL,
+                     model TEXT NOT NULL,
+                     params TEXT NOT NULL,
+                     UNIQUE (kind, model, params));
+                 CREATE TABLE photo (
+                     id INTEGER PRIMARY KEY,
+                     path TEXT NOT NULL UNIQUE,
+                     key INTEGER NOT NULL);
+                 CREATE TABLE embedding (
+                     photo_id INTEGER NOT NULL REFERENCES photo(id) ON DELETE CASCADE,
+                     config_id INTEGER NOT NULL REFERENCES config(id),
+                     vec BLOB NOT NULL,
+                     PRIMARY KEY (photo_id, config_id));
+                 PRAGMA user_version = 1;
+                 COMMIT;",
+            )?;
+        }
+        conn.pragma_update(None, "foreign_keys", "ON")?;
+        Ok(Self { conn })
+    }
+
+    /// The id of a model configuration, made on first use.
+    pub fn config(&self, kind: &str, model: &str, params: &str) -> Result<ConfigId, StoreError> {
+        self.conn.execute(
+            "INSERT OR IGNORE INTO config (kind, model, params) VALUES (?1, ?2, ?3)",
+            params![kind, model, params],
+        )?;
+        let id = self.conn.query_row(
+            "SELECT id FROM config WHERE kind = ?1 AND model = ?2 AND params = ?3",
+            params![kind, model, params],
+            |r| r.get(0),
+        )?;
+        Ok(ConfigId(id))
+    }
+
+    /// Those of `photos` with no vector under `config` for the file as it is
+    /// now. A photo whose file can't be read counts as stale; indexing it
+    /// will say why.
+    pub fn stale(&self, photos: &[PathBuf], config: ConfigId) -> Result<Vec<PathBuf>, StoreError> {
+        let mut query = self.conn.prepare_cached(
+            "SELECT p.key FROM photo p JOIN embedding e ON e.photo_id = p.id
+             WHERE p.path = ?1 AND e.config_id = ?2",
+        )?;
+        let mut out = Vec::new();
+        for photo in photos {
+            let Some(path) = photo.to_str() else {
+                out.push(photo.clone());
+                continue;
+            };
+            let stored: Option<i64> = query
+                .query_row(params![path, config.0], |r| r.get(0))
+                .optional()?;
+            let fresh = match (stored, file_key(photo)) {
+                (Some(stored), Some(now)) => stored == now,
+                _ => false,
+            };
+            if !fresh {
+                out.push(photo.clone());
+            }
+        }
+        Ok(out)
+    }
+
+    /// Store `photo`'s vector under `config`, for the file as it was when
+    /// `key` was taken. A changed file drops the photo's other rows, since
+    /// they describe the old pixels.
+    pub fn put_vector(
+        &mut self,
+        photo: &Path,
+        key: i64,
+        config: ConfigId,
+        vec: &[f32],
+    ) -> Result<(), StoreError> {
+        let path = photo
+            .to_str()
+            .ok_or_else(|| StoreError::PathNotUtf8(photo.to_path_buf()))?;
+        let blob: Vec<u8> = vec.iter().flat_map(|x| x.to_le_bytes()).collect();
+        let tx = self.conn.transaction()?;
+        let old: Option<(i64, i64)> = tx
+            .query_row(
+                "SELECT id, key FROM photo WHERE path = ?1",
+                params![path],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        let id = match old {
+            Some((id, old_key)) if old_key == key => id,
+            Some((id, _)) => {
+                tx.execute("DELETE FROM embedding WHERE photo_id = ?1", params![id])?;
+                tx.execute("UPDATE photo SET key = ?1 WHERE id = ?2", params![key, id])?;
+                id
+            }
+            None => {
+                tx.execute(
+                    "INSERT INTO photo (path, key) VALUES (?1, ?2)",
+                    params![path, key],
+                )?;
+                tx.last_insert_rowid()
+            }
+        };
+        tx.execute(
+            "INSERT OR REPLACE INTO embedding (photo_id, config_id, vec) VALUES (?1, ?2, ?3)",
+            params![id, config.0, blob],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Every photo's vector under `config`. A row whose blob isn't `dim`
+    /// floats is skipped: it can only come from a damaged file.
+    pub fn vectors(
+        &self,
+        config: ConfigId,
+        dim: usize,
+    ) -> Result<Vec<(PathBuf, Vec<f32>)>, StoreError> {
+        let mut query = self.conn.prepare_cached(
+            "SELECT p.path, e.vec FROM embedding e JOIN photo p ON p.id = e.photo_id
+             WHERE e.config_id = ?1",
+        )?;
+        let rows = query.query_map(params![config.0], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (path, blob) = row?;
+            if blob.len() != dim.saturating_mul(4) {
+                continue;
+            }
+            let vec = blob
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|b| f32::from_le_bytes(*b))
+                .collect();
+            out.push((PathBuf::from(path), vec));
+        }
+        Ok(out)
+    }
+}
+
+fn is_unreadable(e: &rusqlite::Error) -> bool {
+    matches!(
+        e.sqlite_error_code(),
+        Some(rusqlite::ErrorCode::DatabaseCorrupt | rusqlite::ErrorCode::NotADatabase)
+    )
+}
+
+/// A fingerprint of `photo`'s file as it is now: its modified time and size.
+/// `None` when it can't be read.
+pub fn file_key(photo: &Path) -> Option<i64> {
+    let meta = std::fs::metadata(photo).ok()?;
+    let mtime_ms = meta
+        .modified()
+        .ok()?
+        .duration_since(UNIX_EPOCH)
+        .ok()?
+        .as_millis();
+    let mut h = crate::hash::Fnv1a::new();
+    h.write(b"lightphotos-search-v1");
+    h.write(&mtime_ms.to_le_bytes());
+    h.write(&meta.len().to_le_bytes());
+    // SQLite integers are signed; the bits are what matter.
+    Some(h.finish() as i64)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Scratch(PathBuf);
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn scratch(tag: &str) -> Scratch {
+        let dir = std::env::temp_dir().join(format!("lp-search-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        Scratch(dir)
+    }
+
+    fn photo(dir: &Path, name: &str, bytes: &[u8]) -> PathBuf {
+        let p = dir.join(name);
+        std::fs::write(&p, bytes).unwrap();
+        p
+    }
+
+    #[test]
+    fn a_stored_vector_reads_back_and_the_photo_is_no_longer_stale() {
+        let s = scratch("roundtrip");
+        let a = photo(&s.0, "a.jpg", b"aaaa");
+        let b = photo(&s.0, "b.jpg", b"bbbb");
+        let mut store = SearchStore::in_memory();
+        let siglip = store.config("vector", "siglip2", "{}").unwrap();
+        assert_eq!(
+            store.stale(&[a.clone(), b.clone()], siglip).unwrap(),
+            vec![a.clone(), b.clone()]
+        );
+        store
+            .put_vector(&a, file_key(&a).unwrap(), siglip, &[0.6, 0.8])
+            .unwrap();
+        assert_eq!(
+            store.stale(&[a.clone(), b.clone()], siglip).unwrap(),
+            vec![b]
+        );
+        assert_eq!(store.vectors(siglip, 2).unwrap(), vec![(a, vec![0.6, 0.8])]);
+    }
+
+    #[test]
+    fn a_changed_file_or_another_model_is_stale() {
+        let s = scratch("stale");
+        let a = photo(&s.0, "a.jpg", b"aaaa");
+        let mut store = SearchStore::in_memory();
+        let siglip = store.config("vector", "siglip2", "{}").unwrap();
+        let other = store.config("vector", "siglip2-large", "{}").unwrap();
+        assert_ne!(siglip, other);
+        assert_eq!(store.config("vector", "siglip2", "{}").unwrap(), siglip);
+        store
+            .put_vector(&a, file_key(&a).unwrap(), siglip, &[1.0])
+            .unwrap();
+        assert_eq!(
+            store.stale(std::slice::from_ref(&a), other).unwrap(),
+            vec![a.clone()]
+        );
+        std::fs::write(&a, b"a longer file").unwrap();
+        assert_eq!(
+            store.stale(std::slice::from_ref(&a), siglip).unwrap(),
+            vec![a]
+        );
+    }
+
+    #[test]
+    fn storing_a_changed_file_drops_its_rows_for_the_old_pixels() {
+        let mut store = SearchStore::in_memory();
+        let one = store.config("vector", "one", "{}").unwrap();
+        let two = store.config("vector", "two", "{}").unwrap();
+        let p = Path::new("/photos/a.jpg");
+        store.put_vector(p, 1, one, &[1.0]).unwrap();
+        store.put_vector(p, 1, two, &[1.0]).unwrap();
+        store.put_vector(p, 2, one, &[0.5]).unwrap();
+        assert_eq!(
+            store.vectors(one, 1).unwrap(),
+            vec![(p.to_path_buf(), vec![0.5])]
+        );
+        assert!(store.vectors(two, 1).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_blob_of_the_wrong_length_is_skipped() {
+        let mut store = SearchStore::in_memory();
+        let c = store.config("vector", "m", "{}").unwrap();
+        store
+            .put_vector(Path::new("/p/a.jpg"), 1, c, &[1.0, 2.0, 3.0])
+            .unwrap();
+        assert!(store.vectors(c, 2).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_damaged_file_is_moved_aside_and_a_new_index_made() {
+        let s = scratch("corrupt");
+        std::fs::write(
+            s.0.join(FILE_NAME),
+            b"this is not a database, not even close.....",
+        )
+        .unwrap();
+        let store = SearchStore::open(&s.0).unwrap();
+        store.config("vector", "m", "{}").unwrap();
+        let aside = std::fs::read_dir(&s.0)
+            .unwrap()
+            .filter_map(Result::ok)
+            .any(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with("search.sqlite.bad-")
+            });
+        assert!(aside, "the damaged file was kept for inspection");
+    }
+
+    #[test]
+    fn an_index_from_a_newer_version_is_refused_not_overwritten() {
+        let s = scratch("newer");
+        {
+            let conn = Connection::open(s.0.join(FILE_NAME)).unwrap();
+            conn.pragma_update(None, "user_version", 99).unwrap();
+        }
+        assert!(matches!(
+            SearchStore::open(&s.0),
+            Err(StoreError::NewerSchema(99))
+        ));
+    }
+
+    #[test]
+    fn the_index_survives_reopening() {
+        let s = scratch("reopen");
+        let p = Path::new("/p/a.jpg");
+        {
+            let mut store = SearchStore::open(&s.0).unwrap();
+            let c = store.config("vector", "m", "{}").unwrap();
+            store.put_vector(p, 7, c, &[1.0]).unwrap();
+        }
+        let store = SearchStore::open(&s.0).unwrap();
+        let c = store.config("vector", "m", "{}").unwrap();
+        assert_eq!(
+            store.vectors(c, 1).unwrap(),
+            vec![(p.to_path_buf(), vec![1.0])]
+        );
+    }
+}

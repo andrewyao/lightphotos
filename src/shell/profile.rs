@@ -704,6 +704,8 @@ impl Run {
         let mut fetched: HashSet<PathBuf> = HashSet::new();
         let scoring = (std::env::var("LIGHTPHOTOS_PROFILE_SCORE_DURING").as_deref() == Ok("1"))
             .then(|| BackgroundScoring::start(photos.to_vec()));
+        let indexing = (std::env::var("LIGHTPHOTOS_PROFILE_INDEX_DURING").as_deref() == Ok("1"))
+            .then(|| BackgroundIndexing::start(photos.to_vec()));
 
         let t0 = Instant::now();
         let mut ticks = 0usize;
@@ -733,6 +735,12 @@ impl Run {
             eprintln!(
                 "[profile] scroll: a scoring job ran throughout and scored {} photos",
                 scoring.stop()
+            );
+        }
+        if let Some(indexing) = indexing {
+            eprintln!(
+                "[profile] scroll: an indexing job ran throughout and indexed {} photos",
+                indexing.stop()
             );
         }
         eprintln!(
@@ -888,7 +896,7 @@ impl BackgroundScoring {
             let Some(mut pool) = crate::jobs::score::ScorePool::new() else {
                 return 0;
             };
-            let mut job = crate::jobs::score::ScoreJob::default();
+            let mut job = crate::jobs::photo_job::PhotoJob::default();
             job.add(photos.iter().cycle().take(photos.len() * 4).cloned());
             let mut scored = 0;
             while !flag.load(Ordering::Relaxed) {
@@ -912,6 +920,54 @@ impl BackgroundScoring {
             scored
         });
         BackgroundScoring { stop, thread }
+    }
+
+    fn stop(self) -> usize {
+        self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        self.thread.join().unwrap_or(0)
+    }
+}
+
+/// "Index for Search" over `photos`, again and again, on its own thread the
+/// way `App::pump_indexing` feeds it, so the scroll phase can show whether a
+/// running index slows the grid. `LIGHTPHOTOS_PROFILE_INDEX_DURING=1` turns it
+/// on. Needs the search model downloaded.
+struct BackgroundIndexing {
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    thread: std::thread::JoinHandle<usize>,
+}
+
+impl BackgroundIndexing {
+    fn start(photos: Vec<PathBuf>) -> Self {
+        use std::sync::atomic::Ordering;
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = stop.clone();
+        let thread = std::thread::spawn(move || {
+            let dir = crate::app::models_dir().map(|root| {
+                crate::search::models::ModelStore::new(root).dir(&crate::search::models::SIGLIP2)
+            });
+            let Some(mut pool) = dir.and_then(crate::jobs::index::IndexPool::new) else {
+                return 0;
+            };
+            let mut job = crate::jobs::photo_job::PhotoJob::default();
+            job.add(photos.iter().cycle().take(photos.len() * 4).cloned());
+            let mut indexed = 0;
+            while !flag.load(Ordering::Relaxed) {
+                for path in job.take(pool.capacity()) {
+                    pool.submit(crate::jobs::index::IndexRequest { path, key: 0 });
+                }
+                for o in pool.poll() {
+                    if let Err(e) = &o.result {
+                        eprintln!("[profile] index {}: {e}", o.path.display());
+                    }
+                    job.finish(&o.path, o.result.is_ok());
+                    indexed += 1;
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            indexed
+        });
+        BackgroundIndexing { stop, thread }
     }
 
     fn stop(self) -> usize {

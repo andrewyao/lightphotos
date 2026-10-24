@@ -396,6 +396,15 @@ impl App {
                     pending: self.score_job.is_some(),
                 })
             }
+            Command::Index(p) => {
+                let paths = self.resolve(&p.photos)?;
+                self.index_photos_from_command(&p.photos, paths.clone())?;
+                Ok(Outcome {
+                    photos: paths.len(),
+                    pending: self.index_progress().is_some()
+                        || self.search_model_progress().is_some(),
+                })
+            }
             Command::CopySettings(p) => {
                 let items = p.items()?;
                 let path = match &self.action_paths()[..] {

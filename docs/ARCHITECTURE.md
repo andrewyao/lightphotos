@@ -295,8 +295,8 @@ one:
   every cached and queued Loupe decode and starts a new generation. A result from an older
   generation is dropped. A folder change and the Apple tone curve setting
   call it.
-- Other pools run apart from the queue: `Exporter` and `ScorePool`
-  (`worker_pool.rs`), and `FacePool`.
+- Other pools run apart from the queue: `Exporter`, `ScorePool` and
+  `IndexPool` (`worker_pool.rs`), and `FacePool`.
 
 **The Loupe cache tiers.** Each tier is an LRU (`jobs/tier.rs`) with a count
 cap and a byte cap (`jobs/cache_limits.rs`):
@@ -769,7 +769,8 @@ The App Store build has no network access, so it leaves ComfyUI out
 
 ## Vision signals (macOS only)
 
-Machine learning enters the app in two places. On macOS it is Apple's Vision
+Machine learning enters the app in three places. On native builds the search
+models run through candle (see Search). On macOS it is also Apple's Vision
 framework: four Vision requests run, all of them trained models that ship
 with macOS, and the OS decides whether each runs on the Neural Engine, the
 GPU, or the CPU. Off macOS, and in the browser, one small embedded model finds
@@ -944,8 +945,9 @@ folders.
 - Native: a directory `<name>.lightphotos`, by default in
   `~/Pictures/LightPhotos/`. It holds `catalog.json`
   (`{"v":1,"folders":[...]}`), `presets.json` (the preset folders, the same
-  shape) and `marks/<fnv1a of the dir>.json`
-  (`{"v":1,"dir":...,"photos":{...}}`), one shard per photo directory. A
+  shape), `marks/<fnv1a of the dir>.json`
+  (`{"v":1,"dir":...,"photos":{...}}`), one shard per photo directory, and
+  `search.sqlite`, the search index (see Search). A
   shard names its directory inside, so a hash collision or a stale shard is
   caught and replaced. A writer thread keeps only the newest bytes per
   file, and exit waits for it.
@@ -981,6 +983,49 @@ catalog on disk holds it, so a launch that cannot create the default loses
 nothing. The browser seeds its first `default` record from the folders it
 already keeps handles for.
 
+## Search (native only)
+
+Search finds photos by what is in them. Each indexed photo has a SigLIP2
+image vector. A query has a SigLIP2 text vector. The nearest image vectors
+are the results.
+
+```mermaid
+flowchart TD
+    user["User picks photos
+Index for Search (app/search.rs)"]
+    ask{"Model files ready?
+ModelStore::is_ready"}
+    consent["Dialog: download 1535 MB?"]
+    dl["model-download thread
+size and SHA-256 checked
+write_atomic_with"]
+    stale["SearchStore::stale
+no row for this file and model"]
+    pool["IndexPool: 1 worker
+low priority"]
+    enc["ImageEncoder (search/vector.rs)
+candle, Metal on macOS, else CPU"]
+    db[("<catalog>/search.sqlite")]
+    user --> ask
+    ask -- no --> consent --> dl --> stale
+    ask -- yes --> stale
+    stale --> pool --> enc --> db
+```
+
+- The models download on first use, after the user agrees, to
+  `<config dir>/models/<model id>/`. Each file has a pinned revision, size
+  and SHA-256. A file that does not match is deleted.
+- The weights load into memory, not through a file map. A file map is
+  `unsafe` in candle.
+- The index is the catalog's, so one file covers every folder in the
+  catalog. A run continues after a folder change.
+- Each row records the model config that made it. A photo is stale when its
+  file changed or no row has the current config.
+- The worker loads the model on its first photo. The App drops the pool
+  when the run ends, and the model memory goes with it.
+- A damaged `search.sqlite` moves aside to `search.sqlite.bad-<secs>`. A new
+  index starts in its place.
+
 ## File index
 
 | File | Pipeline stage | Platform |
@@ -994,6 +1039,10 @@ already keeps handles for.
 | `decode/rawler/mod.rs` | Every rawler call: full RAW decode (`RawDevelop`), RAW metadata, CR3/RAF embedded preview. `probe/` holds `decode_probe` | Linux, Windows, wasm32; never built on macOS |
 | `decode/rawler/raw_preview.rs` | Two-tier RAW preview (`Fast`/`Quality`) used by the Loupe's wasm32 path | Linux, Windows, wasm32 |
 | `renderer/raw_render.rs` | Builds the GPU tonemap pipeline (`shaders/raw_shader.wgsl`) for `PixelFormat::LinearF16` images | all (fed by rawler's RAW develops off macOS, and on macOS with the Apple tone curve off) |
+| `search/models.rs` | Model files: pinned revision, size and SHA-256; the download | Linux, macOS, Windows |
+| `search/vector.rs` | SigLIP2 image and query vectors through candle | Linux, macOS, Windows |
+| `search/store.rs` | The catalog's `search.sqlite` | Linux, macOS, Windows |
+| `jobs/index.rs` | The Index for Search worker | Linux, macOS, Windows |
 | `jobs/thumbnail.rs` | Decode-at-size for both the Loupe's screen-fit preview and Grid thumbnails, plus the on-disk `.thumb.jpg` cache in `.lightphotos/` | macOS (ImageIO) + Linux/Windows (`kamadak-exif`/`rawler`); wasm32 keeps the same entry naming through `web/web_thumb_cache.rs` |
 | `decode/image_encode.rs` | JPEG write for export | macOS (ImageIO) / Linux/Windows (`mozjpeg-rs`) |
 | `apple_photos/kit.rs` | Every PhotoKit call | macOS, `apple-photos` feature |

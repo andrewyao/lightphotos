@@ -43,6 +43,9 @@ impl App {
             }
             AutoToneSelection => free && rw && selected > 0,
             ScorePhotos => free && rw && selected > 0 && self.scoring_available(),
+            // Indexing writes to the catalog, not the folder, so a read-only
+            // folder can still be indexed.
+            IndexForSearch => cfg!(not(target_arch = "wasm32")) && free && selected > 0,
             MoveToTrash => free && rw && selected > 0 && self.delete_available(),
             GroupSelected => free && rw && self.group_available(),
             GroupBursts => free && rw && self.group_bursts_available(),
@@ -87,6 +90,10 @@ impl App {
             None => match cmd {
                 MenuCommand::AutoToneSelection => self.request_bulk(ui::BulkKind::AutoTone),
                 MenuCommand::ScorePhotos => self.score_selection(),
+                MenuCommand::IndexForSearch => {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    self.index_selection();
+                }
                 MenuCommand::GroupBursts => self.group_bursts(),
                 MenuCommand::SendToPhotos => self.request_bulk(ui::BulkKind::SendToPhotos),
                 MenuCommand::ApplePhotos => self.open_apple_photos(),

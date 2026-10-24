@@ -50,6 +50,7 @@ pub enum MenuCommand {
     AutoToneSelection,
     BlackAndWhite,
     ScorePhotos,
+    IndexForSearch,
     RotateLeft,
     RotateRight,
     MoveToTrash,
@@ -120,8 +121,8 @@ impl MenuCommand {
             BiggerText => (alt, KeyCode::Equal),
             SmallerText => (alt, KeyCode::Minus),
             KeyboardShortcuts => (ModifiersState::SHIFT, KeyCode::Slash),
-            AutoToneSelection | ScorePhotos | GroupBursts | NewCatalog | OpenCatalog
-            | ApplePhotos | SendToPhotos => return None,
+            AutoToneSelection | ScorePhotos | IndexForSearch | GroupBursts | NewCatalog
+            | OpenCatalog | ApplePhotos | SendToPhotos => return None,
         })
     }
 
@@ -181,9 +182,9 @@ impl MenuCommand {
             ZoomOut => zoom(Zoom::Out),
             Settings | NewCatalog | OpenCatalog | OpenFolder | ApplePhotos | SendToPhotos
             | Export | Undo | Redo | Cut | Copy | Paste | SelectAll | CopySettings
-            | PasteSettings | AutoToneSelection | ScorePhotos | MoveToTrash | GroupSelected
-            | GroupBursts | Ungroup | DeleteGroup | Crop | CompareStack | InfoPanel
-            | BeforeAfter | BiggerText | SmallerText | KeyboardShortcuts => {
+            | PasteSettings | AutoToneSelection | ScorePhotos | IndexForSearch | MoveToTrash
+            | GroupSelected | GroupBursts | Ungroup | DeleteGroup | Crop | CompareStack
+            | InfoPanel | BeforeAfter | BiggerText | SmallerText | KeyboardShortcuts => {
                 return None;
             }
         })
@@ -367,6 +368,7 @@ const MENUS: &[(Label, Role, &[Row])] = &[
             Command(C::AutoToneSelection, |m| m.auto_tone_selection),
             Command(C::BlackAndWhite, |m| m.black_and_white),
             Command(C::ScorePhotos, |m| m.score_photos),
+            Command(C::IndexForSearch, |m| m.index_for_search),
             Command(C::RotateLeft, |m| m.rotate_left),
             Command(C::RotateRight, |m| m.rotate_right),
             Command(C::MoveToTrash, |m| m.move_to_trash),

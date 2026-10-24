@@ -37,6 +37,9 @@ pub(crate) struct State {
     /// `[done, total]` while a scoring run is going.
     #[serde(skip_serializing_if = "Option::is_none")]
     scoring: Option<(usize, usize)>,
+    /// `[done, total]` while Index for Search runs.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    indexing: Option<(usize, usize)>,
     /// That photo's masks, and the one the Masks page edits.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     masks: Vec<crate::develop::Mask>,
@@ -234,6 +237,7 @@ impl State {
                 stale,
             }),
             scoring: app.score_progress(),
+            indexing: app.index_progress(),
             masks: path
                 .as_ref()
                 .and_then(|p| app.masks.get(p).cloned())

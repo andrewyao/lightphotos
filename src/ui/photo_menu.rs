@@ -201,6 +201,10 @@ fn photo_menu(ui: &mut egui::Ui, app: &App, cell: Option<usize>, out: &mut Frame
         if app.scoring_available() && ui.button(m.score_photos).clicked() {
             out.actions.push(UiAction::ScoreSelection);
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if ui.button(m.index_for_search).clicked() {
+            out.actions.push(UiAction::IndexSelection);
+        }
         ui.separator();
 
         // Rotation turns the shown photo, so it waits for the Loupe.

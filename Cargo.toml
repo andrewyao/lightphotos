@@ -180,6 +180,15 @@ getrandom = "0.3"
 # HMAC-SHA256 for the `--control` sign-in (`control_auth.rs`). ureq's TLS
 # already builds it, so it adds no crate.
 ring = "0.17"
+# Semantic search (`search/`): the catalog's index with FTS5 keyword search,
+# and the models that fill it. candle is pure Rust and adds about 1.8 MB; ONNX
+# Runtime would add a 45 MB library. tokenizers takes the features candle-core
+# already builds it with, so the tree holds one copy.
+rusqlite = { version = "0.44", features = ["bundled"] }
+candle-core = "0.11"
+candle-nn = "0.11"
+candle-transformers = "0.11"
+tokenizers = { version = "0.22", default-features = false, features = ["onig"] }
 
 # Only so `scoring/seetaface.rs` can be tested on a Mac. A dev-dependency is
 # not in the macOS release build, which must not carry the model.
@@ -187,6 +196,9 @@ ring = "0.17"
 rustface = { version = "0.1.7", default-features = false }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+# The search models run on the GPU through Metal.
+candle-core = { version = "0.11", features = ["metal"] }
+candle-nn = { version = "0.11", features = ["metal"] }
 # The Immich API key lives in the login Keychain (`persist/secret.rs`).
 security-framework = "3"
 objc2 = "0.6.4"

@@ -1034,6 +1034,8 @@ impl App {
             || self.autotone.is_running()
             || self.score_progress().is_some()
             || self.geotag_running()
+            || self.index_progress().is_some()
+            || self.search_model_progress().is_some()
             || self.folder_store.backlog() > 0
             || self.catalog.backlog() > 0
     }

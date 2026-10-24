@@ -511,6 +511,25 @@ pub(super) fn grid_toolbar(ui: &mut egui::Ui, app: &App, out: &mut FrameOutput) 
                             out.actions.push(UiAction::CancelScoring);
                         }
                     }
+                    #[cfg(not(target_arch = "wasm32"))]
+                    {
+                        let line = if let Some((done, total)) = app.search_model_progress() {
+                            Some((t.downloading_search_model)(
+                                done / 1_000_000,
+                                total / 1_000_000,
+                            ))
+                        } else {
+                            app.index_progress()
+                                .map(|(done, total)| (t.indexing_progress)(done, total))
+                        };
+                        if let Some(line) = line {
+                            ui.separator();
+                            ui.weak(line);
+                            if ui.small_button(t.cancel).clicked() {
+                                out.actions.push(UiAction::CancelIndexing);
+                            }
+                        }
+                    }
 
                     region_focus_marker(ui, app, Region::Toolbar);
                 });

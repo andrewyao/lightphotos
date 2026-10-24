@@ -39,6 +39,8 @@ mod update;
 #[cfg(any(target_arch = "wasm32", test))]
 mod web;
 
+#[cfg(not(target_arch = "wasm32"))]
+use lightphotos::search;
 use lightphotos::{
     command, decode, develop, export, geotag, hash, paths, scoring, sidecar, worker_pool,
 };
@@ -637,6 +639,10 @@ impl App {
         let scoring = self.pump_scoring();
         let geotagging = self.pump_geotag();
         let apple_photos = self.poll_apple_photos();
+        #[cfg(not(target_arch = "wasm32"))]
+        let indexing = self.pump_indexing();
+        #[cfg(target_arch = "wasm32")]
+        let indexing = false;
 
         // Segmentation starts from user actions, so it has no `request_*` call.
         self.poll_selection_mask();
@@ -678,6 +684,7 @@ impl App {
                 || scoring
                 || geotagging
                 || apple_photos
+                || indexing
                 || detecting
                 || scanning_presets
             {

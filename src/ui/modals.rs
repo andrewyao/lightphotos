@@ -131,6 +131,33 @@ pub(crate) fn delete_group_tab_order() -> Vec<Role> {
         .collect()
 }
 
+/// Asks before the first Index for Search downloads the model, naming its
+/// size and that the photos stay on this computer.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn search_model_modal(ui: &egui::Ui, app: &App, out: &mut FrameOutput) {
+    if !app.search_model_asked() {
+        return;
+    }
+    let t = t();
+    let mb = crate::search::models::SIGLIP2.download_bytes() / 1_000_000;
+    let resp = form::dialog(ui.ctx(), "search_model", form::DIALOG_WIDTH, |ui| {
+        form::title(ui, t.search_model_title);
+        ui.label((t.search_model_body)(mb));
+        let buttons = [
+            Button::new(t.cancel, Role::Cancel),
+            Button::new(t.download, Role::Primary),
+        ];
+        match form::footer(ui, &buttons) {
+            Some(Role::Primary) => out.actions.push(UiAction::AnswerSearchModel(true)),
+            Some(_) => out.actions.push(UiAction::AnswerSearchModel(false)),
+            None => {}
+        }
+    });
+    if resp.should_close() {
+        out.actions.push(UiAction::AnswerSearchModel(false));
+    }
+}
+
 /// Confirms deleting one preset. This can't go through `confirm_modal`, whose
 /// text is built from the selected photo count, which has nothing to do with
 /// deleting a preset.
