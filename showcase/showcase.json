@@ -1,0 +1,10 @@
+{
+  "title": "LightPhotos",
+  "built": "June 2026",
+  "description": "A free, open-source Lightroom alternative. Cull, rate and edit photos, including camera RAW, without your photos leaving your computer.",
+  "github": "https://github.com/andrewyao/lightphotos",
+  "open": {
+    "href": "https://lightphotos.app",
+    "label": "Open lightphotos.app"
+  }
+}
