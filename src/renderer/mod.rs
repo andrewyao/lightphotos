@@ -436,9 +436,12 @@ impl Renderer {
         window: Arc<Window>,
         size: winit::dpi::PhysicalSize<u32>,
     ) -> Result<Self, String> {
+        // The page has already reported this one, as `api_missing`.
+        #[cfg(target_arch = "wasm32")]
+        if !crate::web::unsupported::has_webgpu() {
+            return Err("this browser has no WebGPU".into());
+        }
         let instance = wgpu::Instance::default();
-        // A browser with no WebGPU at all fails here, before `request_adapter`
-        // is ever reached, so this is the report that covers "can't run".
         let surface = instance.create_surface(window).map_err(|e| {
             #[cfg(target_arch = "wasm32")]
             crate::web::analytics::property("webgpu_unsupported", "reason", "surface_unavailable");

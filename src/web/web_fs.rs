@@ -46,6 +46,9 @@ pub async fn pick_and_list_folder() -> Result<PickedFolder, String> {
         .filter(|root| !root.is_undefined());
     let handle: FileSystemDirectoryHandle = match test_root {
         Some(root) => root.unchecked_into(),
+        None if !crate::web::unsupported::has_folder_picker() => {
+            return Err(crate::i18n::t().no_folder_picker.into());
+        }
         None => {
             let opts = DirectoryPickerOptions::new();
             opts.set_mode(FileSystemPermissionMode::Readwrite);

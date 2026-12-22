@@ -698,6 +698,16 @@ pub struct Strings {
     /// Dialog heading when startup leaves no window to show (window or GPU
     /// setup failed). Shown only on native, which is why it is not web-gated.
     pub startup_failed: &'static str,
+    /// Web only: the page shown when the browser can't run the app.
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))] // shown only on the web
+    pub unsupported_title: &'static str,
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))] // shown only on the web
+    pub unsupported_body: &'static str,
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))] // shown only on the web
+    pub unsupported_download: &'static str,
+    /// Web only: why Open Folder can't work in this browser.
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))] // shown only on the web
+    pub no_folder_picker: &'static str,
     pub group_refused_loading: &'static str,
     pub group_name_unsaveable: &'static str,
     #[cfg_attr(

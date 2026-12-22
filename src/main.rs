@@ -124,6 +124,7 @@ fn startup_failed(app: &mut App, event_loop: &ActiveEventLoop, msg: &str) {
     {
         let _ = app;
         web_sys::console::error_1(&format!("[lightphotos] can't start: {msg}").into());
+        web::unsupported::show();
     }
     event_loop.exit();
 }
@@ -182,7 +183,10 @@ impl ApplicationHandler<UserEvent> for App {
                         let _ = tx.send((renderer, size));
                     }
                     Err(e) => {
-                        web_sys::console::error_1(&format!("[lightphotos] can't start: {e}").into())
+                        web_sys::console::error_1(
+                            &format!("[lightphotos] can't start: {e}").into(),
+                        );
+                        web::unsupported::show();
                     }
                 }
             });
