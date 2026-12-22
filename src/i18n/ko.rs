@@ -82,6 +82,7 @@ pub static KO: Strings = Strings {
     } else {
         ""
     },
+    try_samples: "샘플 사진으로 사용해 보기",
     opening: "여는 중\u{2026}",
     picker_title: "사진 폴더 선택",
     add_folder: "폴더 추가",
@@ -648,6 +649,7 @@ pub static KO: Strings = Strings {
     export_choose_folder: "선택\u{2026}",
     export_size: "크기",
     export_folder: "위치",
+    export_samples_note: "샘플 사진을 내보내면 브라우저의 다운로드에 저장돼요.",
     export_output: "출력",
     immich_account: "계정",
     export_size_full: "전체 해상도",

@@ -38,6 +38,10 @@ struct State {
     start: Option<Instant>,
     started: bool,
     first_photo: bool,
+    /// The open folder is the sample photos, whose events carry their own
+    /// bucket so they never count as someone's own photos.
+    samples: bool,
+    first_sample: bool,
     frame_photo: bool,
     failed: HashSet<PathBuf>,
     reasons: HashSet<&'static str>,
@@ -59,8 +63,10 @@ pub fn started() {
         event("app_started");
     }
 }
-pub fn folder_opened(count: usize) {
+const SAMPLES_BUCKET: &str = "samples";
+pub fn folder_opened(count: usize, samples: bool) {
     STATE.with_borrow_mut(|s| {
+        s.samples = samples;
         s.failed.clear();
         s.reasons.clear();
     });
@@ -68,6 +74,7 @@ pub fn folder_opened(count: usize) {
         "folder_opened",
         "photo_count_bucket",
         match count {
+            _ if samples => SAMPLES_BUCKET,
             0 => "0",
             1..=99 => "1-99",
             100..=999 => "100-999",
@@ -93,8 +100,14 @@ pub fn photo_drawn() {
     STATE.with_borrow_mut(|s| s.frame_photo = true);
 }
 pub fn presented() {
+    let first_sample = STATE.with_borrow_mut(|s| {
+        s.samples && s.frame_photo && !std::mem::replace(&mut s.first_sample, true)
+    });
+    if first_sample {
+        property("first_photo_rendered", "photo_count_bucket", SAMPLES_BUCKET);
+    }
     let elapsed = STATE.with_borrow_mut(|s| {
-        if s.first_photo || !s.frame_photo {
+        if s.samples || s.first_photo || !s.frame_photo {
             return None;
         }
         s.first_photo = true;
@@ -161,9 +174,37 @@ mod tests {
         );
     }
     #[test]
+    fn samples_report_apart_from_the_visitors_own_first_photo() {
+        reset();
+        let show_photo = || {
+            begin_frame();
+            photo_drawn();
+            presented();
+        };
+        folder_opened(8, true);
+        show_photo();
+        show_photo();
+        folder_opened(3, false);
+        show_photo();
+        let sent: Vec<_> = EVENTS.with_borrow(|events| {
+            events
+                .iter()
+                .map(|e| (e.0.clone(), e.2.clone()))
+                .take(4)
+                .collect()
+        });
+        let want = [
+            ("folder_opened", "samples"),
+            ("first_photo_rendered", "samples"),
+            ("folder_opened", "1-99"),
+            ("first_photo_rendered", ""),
+        ];
+        assert_eq!(sent, want.map(|(n, v)| (n.to_string(), v.to_string())));
+    }
+    #[test]
     fn a_folder_of_unreadable_photos_reports_each_stage_once_not_each_file() {
         reset();
-        folder_opened(1000);
+        folder_opened(1000, false);
         for i in 0..500 {
             decode_failed(&PathBuf::from(format!("/photos/{i}.raw")), "thumbnail");
         }
@@ -176,7 +217,7 @@ mod tests {
             "a different stage is still worth one report"
         );
         // A new folder starts the budget over.
-        folder_opened(1);
+        folder_opened(1, false);
         decode_failed(Path::new("/photos/0.raw"), "thumbnail");
         assert_eq!(names().len(), 5);
     }
@@ -188,7 +229,7 @@ mod tests {
         decode_failed(photo, "preview");
         decode_failed(photo, "full");
         assert_eq!(names(), ["decode_error"]);
-        folder_opened(100);
+        folder_opened(100, false);
         decode_failed(photo, "full");
         assert_eq!(names(), ["decode_error", "folder_opened", "decode_error"]);
         EVENTS.with_borrow(|events| {

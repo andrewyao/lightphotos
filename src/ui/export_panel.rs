@@ -462,6 +462,11 @@ fn folder_rows(
     #[cfg(target_arch = "wasm32")]
     let _ = (choice, settings, next, actions);
     if let Some(dir) = app.export_folder() {
+        #[cfg(target_arch = "wasm32")]
+        if crate::web::samples::holds(&dir) {
+            form::hint(ui, t().export_samples_note);
+            return;
+        }
         ui.label(egui::RichText::new(dir.display().to_string()).weak())
             .on_hover_text(dir.display().to_string());
     }

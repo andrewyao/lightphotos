@@ -82,6 +82,7 @@ pub static ZH_HANS: Strings = Strings {
     } else {
         ""
     },
+    try_samples: "用示例照片试试",
     opening: "正在打开\u{2026}",
     picker_title: "选择照片文件夹",
     add_folder: "添加文件夹",
@@ -640,6 +641,7 @@ pub static ZH_HANS: Strings = Strings {
     export_choose_folder: "选择\u{2026}",
     export_size: "尺寸",
     export_folder: "位置",
+    export_samples_note: "示例照片导出后会保存到浏览器的下载文件夹。",
     export_output: "输出",
     immich_account: "账户",
     export_size_full: "原始分辨率",

@@ -1456,7 +1456,10 @@ impl App {
     /// playlist from directory handles, since it can't call `read_dir`.
     fn load_playlist(&mut self, playlist: Playlist, dir: PathBuf) {
         #[cfg(target_arch = "wasm32")]
-        crate::web::analytics::folder_opened(playlist.entries().len());
+        crate::web::analytics::folder_opened(
+            playlist.entries().len(),
+            crate::web::samples::holds(&dir),
+        );
         self.teardown_loupe_state();
         self.clear_folder_edit_state();
         self.seed_mirrors(&playlist);
@@ -1847,6 +1850,8 @@ impl App {
                 }
                 ui::UiAction::RemoveFolder(p) => self.remove_root(&p),
                 ui::UiAction::PickFolder => self.open_folder_picker(),
+                #[cfg(target_arch = "wasm32")]
+                ui::UiAction::OpenSamples => self.request_samples(),
                 ui::UiAction::EnterGrid => self.enter_grid(),
                 ui::UiAction::ToggleFullscreen => self.toggle_fullscreen(),
                 ui::UiAction::StartSlideshow => self.start_slideshow(),

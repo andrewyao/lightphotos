@@ -82,6 +82,7 @@ pub static JA: Strings = Strings {
     } else {
         ""
     },
+    try_samples: "サンプル写真で試す",
     opening: "開いています\u{2026}",
     picker_title: "写真のフォルダを選択",
     add_folder: "フォルダを追加",
@@ -664,6 +665,7 @@ pub static JA: Strings = Strings {
     export_choose_folder: "選択\u{2026}",
     export_size: "サイズ",
     export_folder: "場所",
+    export_samples_note: "サンプル写真の書き出しは、ブラウザのダウンロードに保存されます。",
     export_output: "出力",
     immich_account: "アカウント",
     export_size_full: "フル解像度",

@@ -86,6 +86,24 @@ fn open_folder_button(ui: &mut egui::Ui, app: &App, size: egui::Vec2, out: &mut 
     }
 }
 
+/// Under Open Folder, for someone who has no photos at hand or would rather
+/// not grant a permission yet.
+#[cfg(target_arch = "wasm32")]
+fn samples_button(ui: &mut egui::Ui, app: &App, width: f32, out: &mut FrameOutput) {
+    ui.add_space(font_size::px(ui.style(), 12.0));
+    let label = egui::RichText::new(t().try_samples).size(font_size::px(ui.style(), 16.0));
+    let button = egui::Button::new(label)
+        .corner_radius(10.0)
+        .min_size(egui::vec2(width, font_size::px(ui.style(), 40.0)));
+    if ui
+        .add_enabled(!app.folder_pick_pending(), button)
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked()
+    {
+        out.actions.push(UiAction::OpenSamples);
+    }
+}
+
 const TILE: f32 = crate::app::GRID_CELL_PT;
 /// How far the overlay darkens the placeholder layout behind the card, and
 /// the card's widest.
@@ -187,6 +205,8 @@ fn content(ui: &mut egui::Ui, app: &App, out: &mut FrameOutput) {
                                 font_size::px(ui.style(), BUTTON_HEIGHT),
                             );
                             open_folder_button(ui, app, size, out);
+                            #[cfg(target_arch = "wasm32")]
+                            samples_button(ui, app, size.x, out);
                             ui.add_space(font_size::px(ui.style(), 20.0));
                             allow_note(ui);
                             if ui.link(t().take_tour).on_hover_text(t().tour_tip).clicked() {

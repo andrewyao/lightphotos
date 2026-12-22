@@ -165,7 +165,7 @@ pub(crate) async fn load_sidecars(root: &FileSystemDirectoryHandle) -> SidecarLo
 
 /// Write `bytes` to `dir/<name>`. The writable stream writes to a swap file
 /// and replaces the real file on `close()`, so the write is atomic.
-async fn write_file(
+pub(crate) async fn write_file(
     dir: &FileSystemDirectoryHandle,
     name: &str,
     bytes: &[u8],

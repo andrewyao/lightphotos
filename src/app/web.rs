@@ -360,6 +360,12 @@ impl App {
             match result {
                 Ok(jpeg) => {
                     let dest = dest_dir.join(&filename);
+                    if crate::web::samples::holds(&dest_dir) {
+                        let result = crate::web::samples::download(&filename, &jpeg)
+                            .map(|()| crate::export::ExportLanding::File(dest));
+                        let _ = tx.send(crate::export::ExportOutcome { src: path, result });
+                        continue;
+                    }
                     wasm_bindgen_futures::spawn_local(async move {
                         // Only reading a source looks a file handle up; a write
                         // needs none, so the listing is not copied per photo.
@@ -454,6 +460,18 @@ impl App {
         let tx = self.web.folder_tx.clone();
         wasm_bindgen_futures::spawn_local(async move {
             let _ = tx.send((generation, web_fs::pick_and_list_folder().await));
+        });
+        self.request_redraw();
+    }
+
+    /// Opens the sample photos, which need no picker and no permission.
+    pub(crate) fn request_samples(&mut self) {
+        let Some(generation) = self.begin_folder_request() else {
+            return;
+        };
+        let tx = self.web.folder_tx.clone();
+        wasm_bindgen_futures::spawn_local(async move {
+            let _ = tx.send((generation, crate::web::samples::open().await));
         });
         self.request_redraw();
     }

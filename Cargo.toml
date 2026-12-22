@@ -292,6 +292,7 @@ web-sys = { version = "0.3", features = [
     "FileSystemGetFileOptions",
     "FileSystemWritableFileStream",
     "Storage",
+    "StorageManager",
     "Response",
     "Clipboard",
     "AbortSignal",

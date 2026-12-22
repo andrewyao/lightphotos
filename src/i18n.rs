@@ -321,6 +321,9 @@ pub struct Strings {
     /// Web only: the File System Access permission the browser shows once a
     /// folder is picked. Empty off the web, where the picker is native.
     pub landing_allow_note: &'static str,
+    /// Web only: the home page's button that opens the sample photos.
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))] // drawn only on the web
+    pub try_samples: &'static str,
     pub opening: &'static str,
     pub picker_title: &'static str,
     /// The Folders panel's button over the list, once it lists a folder.
@@ -727,6 +730,9 @@ pub struct Strings {
     pub export_choose_folder: &'static str,
     pub export_size: &'static str,
     pub export_folder: &'static str,
+    /// Web only: shown in place of the folder's path for the sample photos.
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))] // drawn only on the web
+    pub export_samples_note: &'static str,
     pub export_output: &'static str,
     pub immich_account: &'static str,
     pub export_size_full: &'static str,

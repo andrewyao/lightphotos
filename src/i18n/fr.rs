@@ -82,6 +82,7 @@ pub static FR: Strings = Strings {
     } else {
         ""
     },
+    try_samples: "Essayer avec des photos d'exemple",
     opening: "Ouverture\u{2026}",
     picker_title: "Choisir un dossier de photos",
     add_folder: "Ajouter un dossier",
@@ -772,6 +773,7 @@ pub static FR: Strings = Strings {
     export_choose_folder: "Choisir\u{2026}",
     export_size: "Taille",
     export_folder: "Emplacement",
+    export_samples_note: "Les exports des photos d'exemple vont dans les téléchargements du navigateur.",
     export_output: "Sortie",
     immich_account: "Compte",
     export_size_full: "Pleine résolution",

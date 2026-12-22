@@ -82,6 +82,7 @@ pub static ZH_HANT: Strings = Strings {
     } else {
         ""
     },
+    try_samples: "用範例照片試試",
     opening: "正在開啟\u{2026}",
     picker_title: "選擇照片資料夾",
     add_folder: "加入資料夾",
@@ -647,6 +648,7 @@ pub static ZH_HANT: Strings = Strings {
     export_choose_folder: "選擇\u{2026}",
     export_size: "尺寸",
     export_folder: "位置",
+    export_samples_note: "範例照片匯出後會儲存到瀏覽器的下載資料夾。",
     export_output: "輸出",
     immich_account: "帳號",
     export_size_full: "完整解析度",

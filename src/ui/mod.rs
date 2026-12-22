@@ -203,6 +203,8 @@ pub enum UiAction {
     RemoveFolder(std::path::PathBuf),
     /// Open the folder picker (`App::open_folder_picker`).
     PickFolder,
+    #[cfg(target_arch = "wasm32")]
+    OpenSamples,
     /// Leave the Loupe for the Grid, as the G key does.
     EnterGrid,
     /// Show only the Loupe's photo, full screen, or leave that, as F does.

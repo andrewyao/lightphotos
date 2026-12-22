@@ -59,6 +59,13 @@ pub async fn pick_and_list_folder() -> Result<PickedFolder, String> {
             .unchecked_into()
         }
     };
+    keep_and_list(handle).await
+}
+
+/// Keep `handle` for later visits and list it as a root.
+pub(crate) async fn keep_and_list(
+    handle: FileSystemDirectoryHandle,
+) -> Result<PickedFolder, String> {
     // The Folders list needs this handle after a reload. Losing it costs
     // only that, so it doesn't fail the pick. The keep runs in IndexedDB
     // while the listing runs: the promise starts as soon as it is made, and
