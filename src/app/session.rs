@@ -223,7 +223,7 @@ impl App {
     /// gone. With no folder to open, the landing page stays.
     pub(crate) fn restore_last_session(&mut self) {
         #[cfg(not(target_arch = "wasm32"))]
-        let exists = Path::is_dir;
+        let exists = crate::shell::access::reachable;
         // The browser's roots arrive with the catalog's record. A root it
         // keeps a handle for lists once it allows it again; one it doesn't
         // is missing.

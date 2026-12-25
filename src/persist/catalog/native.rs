@@ -30,11 +30,15 @@ pub(crate) fn override_default_dir(dir: PathBuf) {
 }
 
 /// The folder new catalogs go in and the default one lives in:
-/// `~/Pictures/LightPhotos`, or the override. Tests never call it: their
+/// `~/Pictures/LightPhotos`, or the override. The sandboxed build may not
+/// write to `~/Pictures` unasked, so it uses its own settings folder. Tests never call it: their
 /// catalogs are in memory or at an explicit path.
 pub(crate) fn default_dir() -> Option<PathBuf> {
     if let Some(dir) = DEFAULT_DIR_OVERRIDE.get() {
         return Some(dir.clone());
+    }
+    if crate::shell::access::SANDBOXED {
+        return Some(crate::persist::prefs::config_dir()?.join("Catalogs"));
     }
     default_dir_from(
         std::env::var_os("HOME").as_deref(),

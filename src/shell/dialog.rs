@@ -3,7 +3,7 @@
 //! The native folder and Lightroom-preset pickers, a thin wrapper over `rfd`.
 //! The wasm build uses its own async picker in `web_fs` instead.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 static HEADLESS: AtomicBool = AtomicBool::new(false);
@@ -26,9 +26,35 @@ pub fn pick_folder() -> Option<PathBuf> {
     if headless("folder") {
         return None;
     }
-    rfd::FileDialog::new()
-        .set_title(crate::i18n::t().picker_title)
+    remembered(
+        rfd::FileDialog::new()
+            .set_title(crate::i18n::t().picker_title)
+            .pick_folder(),
+    )
+}
+
+/// `picked`, with access to it kept for later launches.
+fn remembered(picked: Option<PathBuf>) -> Option<PathBuf> {
+    if let Some(path) = &picked {
+        crate::shell::access::remember(path);
+    }
+    picked
+}
+
+/// Ask the user to let the sandboxed app into `dir`, with the folder picker
+/// open on it. Returns whether they chose it or a folder that holds it.
+/// Blocks until the dialog closes, so call it only on the main thread.
+pub(crate) fn ask_for_access(dir: &Path) -> bool {
+    if headless("folder access") {
+        return false;
+    }
+    let name = dir.file_name().unwrap_or(dir.as_os_str()).to_string_lossy();
+    let picked = rfd::FileDialog::new()
+        .set_title((crate::i18n::t().folder_access_prompt)(&name))
+        .set_directory(dir)
         .pick_folder()
+        .filter(|picked| dir.starts_with(picked));
+    remembered(picked).is_some()
 }
 
 /// The save dialog for a new catalog, in `dir` (made if missing) with
@@ -58,9 +84,11 @@ pub fn pick_catalog() -> Option<PathBuf> {
     if headless("catalog") {
         return None;
     }
-    rfd::FileDialog::new()
-        .set_title(crate::i18n::t().catalog_picker_title)
-        .pick_folder()
+    remembered(
+        rfd::FileDialog::new()
+            .set_title(crate::i18n::t().catalog_picker_title)
+            .pick_folder(),
+    )
 }
 
 /// The folder picker for a folder of Lightroom presets. `None` when the user
@@ -70,9 +98,11 @@ pub fn pick_preset_folder() -> Option<PathBuf> {
     if headless("preset folder") {
         return None;
     }
-    rfd::FileDialog::new()
-        .set_title(crate::i18n::t().preset_folder_picker_title)
-        .pick_folder()
+    remembered(
+        rfd::FileDialog::new()
+            .set_title(crate::i18n::t().preset_folder_picker_title)
+            .pick_folder(),
+    )
 }
 
 /// What `--drive --models-pick` answers the ComfyUI models-folder picker

@@ -21,6 +21,10 @@ use crate::comfy::download;
 use crate::comfy::features::{self, ComfyFeature, ModelFile, FEATURES};
 use crate::comfy::workflow;
 
+/// Whether this build offers ComfyUI at all. The Mac App Store build has no
+/// network entitlement, so it can't reach a server or download a model.
+pub(crate) const OFFERED: bool = cfg!(not(feature = "app-store"));
+
 const ENABLED_PREF: &str = "comfy_enabled";
 const SERVER_PREF: &str = "comfy_server";
 const MODELS_PREF: &str = "comfy_models_dir";
@@ -246,7 +250,7 @@ impl Comfy {
             })
             .unwrap_or_default();
         Comfy {
-            enabled: load_pref(ENABLED_PREF).is_some_and(|v| v == "on"),
+            enabled: OFFERED && load_pref(ENABLED_PREF).is_some_and(|v| v == "on"),
             server: load_pref(SERVER_PREF).unwrap_or_default(),
             server_draft: None,
             models_dir: load_pref(MODELS_PREF).map(PathBuf::from),

@@ -1079,6 +1079,11 @@ fn draw_generative(
 /// click places a spot heal. Greyed, with the reason, where no fill can run.
 #[cfg_attr(target_arch = "wasm32", expect(unused_variables))]
 fn touchup_brush_button(ui: &mut egui::Ui, app: &App, label: &str, out: &mut FrameOutput) {
+    // With no ComfyUI in this build, nothing could ever turn it on.
+    #[cfg(not(target_arch = "wasm32"))]
+    if !crate::app::COMFY_OFFERED {
+        return;
+    }
     let text = format!("+ {label}");
     match app.touchup_brush() {
         Ok(on) => {

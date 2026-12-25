@@ -320,15 +320,22 @@ impl App {
 
     /// New Catalog…: a save dialog in the catalog folder, then a switch.
     pub(super) fn new_catalog_dialog(&mut self) {
-        let Some(path) = crate::shell::dialog::save_catalog(default_dir()) else {
+        // The sandboxed build's own folder is buried in ~/Library, so there
+        // the dialog opens where the user last saved.
+        let dir = default_dir().filter(|_| !crate::shell::access::SANDBOXED);
+        let Some(path) = crate::shell::dialog::save_catalog(dir) else {
             return;
         };
-        if let Err(e) = self.create_catalog_at(&path) {
-            self.set_status(
-                StatusKind::Error,
-                (crate::i18n::t().catalog_create_failed)(&e),
-            );
-            self.request_redraw();
+        match self.create_catalog_at(&path) {
+            // Only now is there a folder to keep access to.
+            Ok(()) => crate::shell::access::remember(self.catalog.at().path()),
+            Err(e) => {
+                self.set_status(
+                    StatusKind::Error,
+                    (crate::i18n::t().catalog_create_failed)(&e),
+                );
+                self.request_redraw();
+            }
         }
     }
 

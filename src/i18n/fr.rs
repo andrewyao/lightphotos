@@ -1011,6 +1011,7 @@ pub static FR: Strings = Strings {
     wb_no_image: "Aucune image chargée où prélever",
     wb_pick_brighter: "Choisissez un pixel plus clair et moins saturé pour la balance des blancs",
     open_folder_failed: |e| format!("Impossible d'ouvrir le dossier : {e}"),
+    folder_access_prompt: |folder| format!("Autoriser LightPhotos à ouvrir « {folder} » ? L'accès est nécessaire pour afficher les photos du dossier et enregistrer vos changements."),
     catalog_fallback: |e| format!("Impossible d'ouvrir le dernier catalogue, le catalogue par défaut est donc ouvert : {e}"),
     catalog_open_failed: |e| format!("Impossible d'ouvrir le catalogue : {e}"),
     catalog_save_failed: |e| format!("Impossible d'enregistrer le catalogue : {e}"),

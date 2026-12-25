@@ -356,7 +356,7 @@ fn draw_export_form(
     let form = Form::stacked();
     form.section(ui, t.export_destination, |ui| {
         let immich = settings.target == ExportTarget::Immich;
-        form.row(ui, "", |ui| {
+        let choose_target = |ui: &mut egui::Ui| {
             let choices = [
                 (false, t.export_to_folder, None),
                 (true, t.export_to_immich, None),
@@ -372,7 +372,10 @@ fn draw_export_form(
                     ..settings.clone()
                 });
             }
-        });
+        };
+        if crate::app::IMMICH_OFFERED {
+            form.row(ui, "", choose_target);
+        }
         match &settings.target {
             ExportTarget::Folder(choice) => {
                 form.row(ui, t.export_folder, |ui| {

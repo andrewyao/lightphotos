@@ -23,6 +23,10 @@ pub(crate) const IMMICH_SERVER_PREF: &str = "immich_server";
 /// `prefs` key for the export form's settings.
 const EXPORT_SETTINGS_PREF: &str = "export_settings";
 
+/// Whether the export form offers Immich. The Mac App Store build has no
+/// network entitlement, so it can't upload.
+pub(crate) const IMMICH_OFFERED: bool = cfg!(not(feature = "app-store"));
+
 /// How long a status toast shows after it was set or last kept alive.
 const STATUS_SECS: f32 = 3.0;
 
@@ -37,8 +41,16 @@ pub(super) fn load_export_settings() -> ExportSettings {
         .unwrap_or_default();
     match &saved.target {
         #[cfg(not(target_arch = "wasm32"))]
-        ExportTarget::Folder(FolderChoice::Custom(dir)) if !dir.is_dir() => ExportSettings {
-            target: ExportTarget::default(),
+        ExportTarget::Folder(FolderChoice::Custom(dir))
+            if !crate::shell::access::reachable(dir) =>
+        {
+            ExportSettings {
+                target: ExportTarget::default(),
+                ..saved
+            }
+        }
+        crate::export::ExportTarget::Immich if !IMMICH_OFFERED => ExportSettings {
+            target: crate::export::ExportTarget::default(),
             ..saved
         },
         _ => saved,
@@ -1500,6 +1512,10 @@ mod form_tests {
         assert_eq!(folder.x, size.x, "labels in both sections share one edge");
         let full = painted.pos_of(t().export_size_full);
         assert!(full.y > size.y, "the value sits under its label");
+        if !IMMICH_OFFERED {
+            assert!(!painted.has(t().export_to_immich), "one target, no choice");
+            return;
+        }
         let folder_tab = painted.pos_of(t().export_to_folder);
         assert!(
             destination.y < folder_tab.y && folder_tab.y < folder.y,

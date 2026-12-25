@@ -878,6 +878,7 @@ pub static JA: Strings = Strings {
     wb_no_image: "指定できる画像が読み込まれていません",
     wb_pick_brighter: "ホワイトバランスには、より明るく彩度の低いピクセルを指定してください",
     open_folder_failed: |e| format!("フォルダを開けませんでした：{e}"),
+    folder_access_prompt: |folder| format!("LightPhotosに「{folder}」を開くことを許可しますか？フォルダ内の写真を表示し、変更を保存するために必要です。"),
     catalog_fallback: |e| format!("前回のカタログを開けなかったため、デフォルトのカタログを開きました：{e}"),
     catalog_open_failed: |e| format!("カタログを開けませんでした：{e}"),
     catalog_save_failed: |e| format!("カタログを保存できませんでした：{e}"),
