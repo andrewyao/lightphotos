@@ -531,6 +531,48 @@ fn preview_target_px(longest_physical: f32) -> u32 {
 // A preview no larger than a thumbnail would add no detail when swapped in.
 const _: () = assert!(PREVIEW_MIN > THUMB_PX);
 
+/// What [`App::selection_summary`] read off the selection.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct SelectionSummary {
+    /// The lowest and highest rating, `(0, 0)` when nothing is selected.
+    pub(crate) rating_span: (u8, u8),
+    /// The lowest and highest stored score and whether any went stale.
+    /// `None` while none is scored, or when asked not to read scores.
+    pub(crate) score_span: Option<(u8, u8, bool)>,
+    total: usize,
+    /// Photos Unflagged, Picked and Rejected.
+    flagged: [usize; 3],
+}
+
+impl SelectionSummary {
+    fn slot(flag: Option<Flag>) -> usize {
+        match flag {
+            None => 0,
+            Some(Flag::Pick) => 1,
+            Some(Flag::Reject) => 2,
+        }
+    }
+
+    /// How much of the selection is in flag state `flag`. Nothing selected
+    /// counts as none.
+    pub(crate) fn flag_coverage(&self, flag: Option<Flag>) -> FlagCoverage {
+        match self.flagged[Self::slot(flag)] {
+            0 => FlagCoverage::None,
+            n if n == self.total => FlagCoverage::All,
+            _ => FlagCoverage::Some,
+        }
+    }
+}
+
+/// How much of a selection carries one flag, which the flag buttons draw
+/// solid, half-transparent, or empty.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FlagCoverage {
+    None,
+    Some,
+    All,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -587,46 +629,4 @@ mod tests {
         }
         assert_eq!(preview_target_px(2049.0), 2560);
     }
-}
-
-/// What [`App::selection_summary`] read off the selection.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct SelectionSummary {
-    /// The lowest and highest rating, `(0, 0)` when nothing is selected.
-    pub(crate) rating_span: (u8, u8),
-    /// The lowest and highest stored score and whether any went stale.
-    /// `None` while none is scored, or when asked not to read scores.
-    pub(crate) score_span: Option<(u8, u8, bool)>,
-    total: usize,
-    /// Photos Unflagged, Picked and Rejected.
-    flagged: [usize; 3],
-}
-
-impl SelectionSummary {
-    fn slot(flag: Option<Flag>) -> usize {
-        match flag {
-            None => 0,
-            Some(Flag::Pick) => 1,
-            Some(Flag::Reject) => 2,
-        }
-    }
-
-    /// How much of the selection is in flag state `flag`. Nothing selected
-    /// counts as none.
-    pub(crate) fn flag_coverage(&self, flag: Option<Flag>) -> FlagCoverage {
-        match self.flagged[Self::slot(flag)] {
-            0 => FlagCoverage::None,
-            n if n == self.total => FlagCoverage::All,
-            _ => FlagCoverage::Some,
-        }
-    }
-}
-
-/// How much of a selection carries one flag, which the flag buttons draw
-/// solid, half-transparent, or empty.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum FlagCoverage {
-    None,
-    Some,
-    All,
 }
