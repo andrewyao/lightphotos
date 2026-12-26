@@ -82,6 +82,11 @@ jobs:
       - name: Clippy
         run: cargo clippy --all-targets -- -D warnings
 
+      - name: Test and lint the App Store build
+        run: |
+          cargo clippy --all-targets --features app-store -- -D warnings
+          cargo test --features app-store
+
   # Nothing else here compiles for a non-Apple target, and the tag-triggered
   # release.yml is the only thing that ever has. Its last green cross-platform
   # run was v0.1.6, 49 commits back, so a Linux break would surface at release

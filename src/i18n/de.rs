@@ -965,6 +965,7 @@ pub static DE: Strings = Strings {
     wb_no_image: "Kein Bild geladen, in dem gewählt werden kann",
     wb_pick_brighter: "Wählen Sie für den Weißabgleich ein helleres, weniger gesättigtes Pixel",
     open_folder_failed: |e| format!("Der Ordner konnte nicht geöffnet werden: {e}"),
+    folder_access_prompt: |folder| format!("Darf LightPhotos „{folder}“ öffnen? Der Zugriff ist nötig, um die Fotos im Ordner anzuzeigen und Ihre Änderungen zu sichern."),
     catalog_fallback: |e| format!("Der letzte Katalog konnte nicht geöffnet werden, daher ist der Standardkatalog geöffnet: {e}"),
     catalog_open_failed: |e| format!("Der Katalog konnte nicht geöffnet werden: {e}"),
     catalog_save_failed: |e| format!("Der Katalog konnte nicht gesichert werden: {e}"),

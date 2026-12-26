@@ -854,6 +854,7 @@ pub static ZH_HANS: Strings = Strings {
     wb_no_image: "没有已加载的图像可供取样",
     wb_pick_brighter: "请选择更亮、饱和度更低的像素来设置白平衡",
     open_folder_failed: |e| format!("无法打开文件夹：{e}"),
+    folder_access_prompt: |folder| format!("允许 LightPhotos 打开“{folder}”吗？需要此权限才能显示其中的照片并保存更改。"),
     catalog_fallback: |e| format!("无法打开上次的目录，已打开默认目录：{e}"),
     catalog_open_failed: |e| format!("无法打开目录：{e}"),
     catalog_save_failed: |e| format!("无法保存目录：{e}"),

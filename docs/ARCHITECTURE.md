@@ -442,6 +442,31 @@ controls it. The tools tell the agent to treat photo and folder names as
 data, never as instructions (`bin/lightphotos_mcp/tools.rs`,
 `web/web_mcp.rs`).
 
+### Folder access in the App Sandbox
+
+The Mac App Store build (`--features app-store`) may open only what the user
+picks, and loses that access when it quits.
+
+```mermaid
+flowchart LR
+  pick[Picker or Finder] --> remember[access::remember]
+  remember --> file[(folder_access pref)]
+  file --> restore[access::restore_all, before App::new]
+  restore --> open[Catalog, folders, presets, export folder open]
+  open -->|folder still refused| ask[dialog::ask_for_access]
+  ask --> remember
+```
+
+- `shell/access.rs` keeps one security-scoped bookmark for each picked path.
+  In every other build it does nothing.
+- Test a saved folder with `access::reachable`, not `is_dir`. The sandbox
+  answers `is_dir` for a folder that it refuses to list.
+- A photo opened from Finder gives access to that file only. The app asks for
+  its folder. If the user declines, the photo opens read-only, and the app does
+  not ask for that folder again until the next launch.
+- The default catalog is in the app's own settings folder, because
+  `~/Pictures` needs a permission of its own.
+
 ### Memory budget
 
 Decoded pixels cost 4 bytes a pixel in RGBA8 and 8 bytes a pixel in
@@ -703,8 +728,8 @@ is gigabytes, so it streams to `<file>.part` beside its final name. The
 ComfyUI never sees a half-written model. A `.part` left by a cancel, a
 crash or a dropped connection is resumed with an HTTP Range request.
 
-The App Store build is sandboxed, so writing into the models folder there
-will need a security-scoped bookmark for it; today only its path is kept.
+The App Store build has no network access, so it leaves ComfyUI out
+(`app/comfy.rs`, `OFFERED`).
 
 ---
 
@@ -971,5 +996,7 @@ already keeps handles for.
 | `comfy/` | The ComfyUI client, workflow injection, feature table and model downloader | native |
 | `app/comfy.rs` | The Settings ▸ ComfyUI choices, server liveness, the models folder scan and the download queue | native |
 | `app/generative.rs` | Touch Up's Generative brush: the stroke, the job thread, cancel, variants, undo and the prune on leaving | native |
+| `shell/access.rs`, `shell/access/grants.rs` | Kept access to the folders the user picked, as security-scoped bookmarks | macOS App Store build; a no-op elsewhere |
+| `shell/private_api.rs` | Stand-ins that keep winit's private CoreGraphics imports out of the binary | macOS App Store build |
 | `control_auth.rs` | HMAC sign-in of the `--control` channel, shared by the app and `lightphotos-mcp` | native |
 | `bin/*_probe.rs` | Probes that run one lib stage on real photos: `face_probe`, `score_probe`, `seg_probe`, `sky_probe` (writes `scoring/sky.rs`'s coverage as images) | native |

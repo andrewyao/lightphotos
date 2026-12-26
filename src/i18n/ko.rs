@@ -862,6 +862,7 @@ pub static KO: Strings = Strings {
     wb_no_image: "선택할 이미지가 불러와져 있지 않아요",
     wb_pick_brighter: "화이트 밸런스에는 더 밝고 채도가 낮은 픽셀을 선택하세요",
     open_folder_failed: |e| format!("폴더를 열 수 없어요: {e}"),
+    folder_access_prompt: |folder| format!("LightPhotos가 “{folder}” 폴더를 열 수 있게 할까요? 폴더의 사진을 표시하고 변경을 저장하려면 필요해요."),
     catalog_fallback: |e| format!("마지막 카탈로그를 열 수 없어 기본 카탈로그를 열었어요: {e}"),
     catalog_open_failed: |e| format!("카탈로그를 열 수 없어요: {e}"),
     catalog_save_failed: |e| format!("카탈로그를 저장할 수 없어요: {e}"),

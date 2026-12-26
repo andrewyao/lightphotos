@@ -197,6 +197,19 @@ browser app, and a build made with `--features app-store` never check.
 To see the cue without a network, build with `LIGHTPHOTOS_VERSION=0.1.0` and
 run with `LIGHTPHOTOS_UPDATE_LATEST=0.2.0`.
 
+### Mac App Store
+
+```sh
+./scripts/make-app-store.sh --local     # a sandboxed .app for this Mac, to test
+./scripts/make-app-store.sh             # the signed universal .pkg
+./scripts/make-app-store.sh --upload    # the .pkg, checked by Apple and uploaded
+```
+
+The top of the script lists the certificates, provisioning profile and API key
+it needs. An upload is not a review submission; that is done on the App Store
+Connect site. This build runs in the App Sandbox with no network access, so it
+has no Immich export, ComfyUI, control channel or update check.
+
 ---
 
 Dual-licensed under either [MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE),

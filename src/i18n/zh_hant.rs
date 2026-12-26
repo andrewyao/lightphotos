@@ -861,6 +861,7 @@ pub static ZH_HANT: Strings = Strings {
     wb_no_image: "沒有已載入的影像可供取樣",
     wb_pick_brighter: "請選擇更亮、飽和度更低的像素來設定白平衡",
     open_folder_failed: |e| format!("無法開啟資料夾：{e}"),
+    folder_access_prompt: |folder| format!("允許 LightPhotos 開啟「{folder}」嗎？需要此權限才能顯示其中的照片並儲存變更。"),
     catalog_fallback: |e| format!("無法開啟上次的目錄，已開啟預設目錄：{e}"),
     catalog_open_failed: |e| format!("無法開啟目錄：{e}"),
     catalog_save_failed: |e| format!("無法儲存目錄：{e}"),

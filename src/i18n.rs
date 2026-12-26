@@ -996,6 +996,13 @@ pub struct Strings {
     pub wb_no_image: &'static str,
     pub wb_pick_brighter: &'static str,
     pub open_folder_failed: fn(&str) -> String,
+    /// The folder picker's message when the App Store build needs a folder it
+    /// may not open yet. Takes the folder's name.
+    #[cfg_attr(
+        target_arch = "wasm32",
+        allow(dead_code, reason = "the browser has its own folder prompt")
+    )]
+    pub folder_access_prompt: fn(&str) -> String,
     /// The last catalog could not open at launch, so the default one did.
     /// Takes why.
     pub catalog_fallback: fn(&str) -> String,

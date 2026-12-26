@@ -1136,7 +1136,7 @@ impl App {
         {
             // A root on an unplugged drive stays listed but can't open.
             if self.catalog.folders().contains(&path) {
-                if !path.is_dir() {
+                if !self.gain_access(&path) {
                     self.missing_roots.insert(path);
                     self.request_redraw();
                     return;

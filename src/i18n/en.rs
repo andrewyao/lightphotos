@@ -884,6 +884,7 @@ pub static EN: Strings = Strings {
     wb_no_image: "No image loaded to pick from",
     wb_pick_brighter: "Pick a brighter, less saturated pixel for white balance",
     open_folder_failed: |e| format!("Couldn't open folder: {e}"),
+    folder_access_prompt: |folder| format!("Allow LightPhotos to open “{folder}”? It needs the folder to show the photos in it and save your edits."),
     catalog_fallback: |e| format!("Couldn't open the last catalog, so the default one is open: {e}"),
     catalog_open_failed: |e| format!("Couldn't open catalog: {e}"),
     catalog_save_failed: |e| format!("Couldn't save the catalog: {e}"),

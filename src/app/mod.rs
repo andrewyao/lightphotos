@@ -761,6 +761,10 @@ pub(crate) struct App {
     /// Roots that weren't a folder when last checked, such as an unplugged
     /// drive's. They stay listed so the user can remove them.
     missing_roots: HashSet<PathBuf>,
+    /// Folders of photos opened from Finder that the user would not let the
+    /// sandboxed app into, so more photos from one don't ask again.
+    #[cfg(not(target_arch = "wasm32"))]
+    declined_folders: HashSet<PathBuf>,
     /// The folder shown in the grid, and also the tree's keyboard cursor.
     /// Moving in the tree loads the folder in the same step.
     folder_sel: Option<PathBuf>,
@@ -842,6 +846,7 @@ pub(crate) use slideshow::SlideshowSettings;
 mod group_compare;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use export::ImmichLink;
+pub(crate) use export::IMMICH_OFFERED;
 mod histogram;
 mod history;
 mod keys;
@@ -858,6 +863,8 @@ mod sort;
 mod state;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use comfy::ModelState;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use comfy::OFFERED as COMFY_OFFERED;
 pub(crate) use coverage::{Failure, MaskStatus};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use fill::{GenerativeView, JobView};
@@ -1112,6 +1119,8 @@ impl App {
             legacy_folders,
             launch_notice: launch.fallback,
             missing_roots,
+            #[cfg(not(target_arch = "wasm32"))]
+            declined_folders: HashSet::new(),
             folder_sel: None,
             folder_anchor: None,
             expanded: HashSet::new(),
@@ -1148,8 +1157,15 @@ impl App {
             return;
         }
         #[cfg(not(target_arch = "wasm32"))]
-        let is_dir = match std::fs::metadata(&path) {
-            Ok(m) => m.is_dir(),
+        let found = std::fs::metadata(&path).and_then(|m| {
+            if m.is_dir() && !self.gain_access(&path) {
+                return Err(std::io::ErrorKind::PermissionDenied.into());
+            }
+            Ok(m.is_dir())
+        });
+        #[cfg(not(target_arch = "wasm32"))]
+        let is_dir = match found {
+            Ok(is_dir) => is_dir,
             // Neither a folder nor a file: an unplugged drive, or a photo
             // deleted since the path was chosen. A listed root greys out in
             // the tree; anything else gets the error.
@@ -1203,8 +1219,24 @@ impl App {
             // Root the tree at the parent so the Grid has a sidebar.
             if let Some(parent) = path.parent() {
                 let parent = parent.to_path_buf();
-                self.add_root(&parent);
-                self.reveal_folder(&parent);
+                // Turned down, the photo opens alone and read-only, and its
+                // folder isn't listed.
+                #[cfg(not(target_arch = "wasm32"))]
+                let listed = if self.declined_folders.contains(&parent) {
+                    crate::shell::access::reachable(&parent)
+                } else {
+                    self.gain_access(&parent)
+                };
+                #[cfg(not(target_arch = "wasm32"))]
+                if !listed {
+                    self.declined_folders.insert(parent.clone());
+                }
+                #[cfg(target_arch = "wasm32")]
+                let listed = true;
+                if listed {
+                    self.add_root(&parent);
+                    self.reveal_folder(&parent);
+                }
                 // One photo: its folder, not the folders inside it.
                 self.set_anchor(&parent, false);
                 self.folder_sel = Some(parent);

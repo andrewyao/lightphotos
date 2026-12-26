@@ -603,7 +603,9 @@ pub(super) fn settings_modal(ui: &egui::Ui, app: &App, out: &mut FrameOutput) {
                     });
                 });
                 #[cfg(not(target_arch = "wasm32"))]
-                comfy_settings(ui, app, &form, out);
+                if crate::app::COMFY_OFFERED {
+                    comfy_settings(ui, app, &form, out);
+                }
             });
         if form::footer(ui, &[Button::new(t.close, Role::Primary)]).is_some() {
             out.actions.push(UiAction::CloseSettings);

@@ -196,6 +196,11 @@ impl ApplicationHandler<UserEvent> for App {
     fn user_event(&mut self, _event_loop: &ActiveEventLoop, event: UserEvent) {
         match event {
             UserEvent::OpenFile(path) => {
+                // Opening a folder in Finder grants it, as picking it does.
+                #[cfg(not(target_arch = "wasm32"))]
+                if path.is_dir() {
+                    shell::access::remember(&path);
+                }
                 if self.renderer.is_some() {
                     self.open_from_user(path);
                 } else {
@@ -727,6 +732,10 @@ fn main() {
         return;
     }
 
+    // Before `--drive` too, which moves the settings to a scratch folder: a
+    // sandboxed run reaches the folders the person has already picked.
+    shell::access::restore_all();
+
     match shell::drive::Args::from_env() {
         Ok(Some(args)) => std::process::exit(shell::drive::run(args)),
         Ok(None) => {}
@@ -745,6 +754,11 @@ fn main() {
             std::process::exit(2);
         }
     };
+    // The Mac App Store build has no network entitlement to listen with.
+    if cfg!(feature = "app-store") && control_port.is_some() {
+        eprintln!("[control] this version has no control channel");
+        std::process::exit(2);
+    }
     let initial = match args.first().map(String::as_str) {
         Some("-h" | "--help") => print_usage_and_exit(0),
         Some(s) => {

@@ -15,7 +15,11 @@ pub(super) fn missing_among(roots: &[PathBuf]) -> HashSet<PathBuf> {
     if cfg!(target_arch = "wasm32") {
         return HashSet::new();
     }
-    roots.iter().filter(|r| !r.is_dir()).cloned().collect()
+    #[cfg(not(target_arch = "wasm32"))]
+    let reachable = crate::shell::access::reachable;
+    #[cfg(target_arch = "wasm32")]
+    let reachable = Path::is_dir;
+    roots.iter().filter(|r| !reachable(r)).cloned().collect()
 }
 
 /// `root`, then each folder below it down to `dir`. Just `root` when `dir`
@@ -41,6 +45,18 @@ impl App {
         if self.catalog.add_folder(dir) {
             self.missing_roots.retain(|r| !r.starts_with(dir));
         }
+    }
+
+    /// Whether `dir` can be opened, asking the user for it when only the App
+    /// Sandbox is in the way.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn gain_access(&self, dir: &Path) -> bool {
+        use crate::shell::{access, dialog};
+        access::regain(dir)
+            || (access::SANDBOXED
+                && dir.is_dir()
+                && dialog::ask_for_access(dir)
+                && access::reachable(dir))
     }
 
     /// Expand the tree from `dir`'s root down to `dir`, listing each folder
@@ -104,7 +120,7 @@ impl App {
     fn root_ready(&self, root: &Path) -> bool {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            root.is_dir()
+            crate::shell::access::reachable(root)
         }
         #[cfg(target_arch = "wasm32")]
         {
