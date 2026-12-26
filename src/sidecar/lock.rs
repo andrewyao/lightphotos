@@ -193,8 +193,7 @@ impl std::hash::Hash for FolderKey {
 /// The exclusive right to write one folder's photo sidecars. Released when
 /// dropped, or by the OS when the process ends.
 pub struct FolderLock {
-    /// Closed after `drop` runs, which lets go of the lock.
-    _file: std::fs::File,
+    file: std::fs::File,
     /// The [`WHO_FILE`] and the line this holder wrote to it.
     who: std::path::PathBuf,
     line: String,
@@ -212,7 +211,17 @@ impl Drop for FolderLock {
         if ours {
             let _ = crate::paths::remove_if_present(&self.who);
         }
+        let_go(&self.file);
     }
+}
+
+/// Unlock `file` rather than leave it to the close. The lock belongs to the
+/// open file, not to this handle, and on Linux a child process that is just
+/// starting has a copy of the handle until it runs its program. Closing ours
+/// alone would leave the folder locked until then.
+fn let_go(file: &std::fs::File) {
+    // A failed unlock leaves the lock to the close that follows.
+    let _ = file.unlock();
 }
 
 /// Whether a lock call's error means the volume has no file locks at all,
@@ -341,7 +350,7 @@ impl FolderLock {
             eprintln!("[sidecar] could not name the lock holder: {e}");
         }
         Ok(FolderLock {
-            _file: file,
+            file,
             who: who_path,
             line,
         })
@@ -358,7 +367,10 @@ pub fn probe(dir: &Path) -> Option<LockError> {
     let file = std::fs::File::open(&path).ok()?;
     refuse_unless_same_file(&path, &file).ok()?;
     match file.try_lock() {
-        Ok(()) => None,
+        Ok(()) => {
+            let_go(&file);
+            None
+        }
         Err(std::fs::TryLockError::WouldBlock) => Some(LockError::Busy(holder(&sidecars))),
         Err(std::fs::TryLockError::Error(_)) => None,
     }
@@ -532,6 +544,21 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(named, format!("{} app\n", std::process::id()));
         assert!(!after, "the line goes with the lock");
+    }
+
+    /// A child process that is just starting has a copy of every open file
+    /// until it runs its program. A copy of the lock file must not keep the
+    /// folder locked.
+    #[test]
+    fn letting_go_frees_the_lock_while_a_copy_of_its_file_is_open() {
+        let dir = temp_folder("copied");
+        let held = FolderLock::try_acquire(&dir, Writer::App).unwrap();
+        let copy = held.file.try_clone().unwrap();
+        drop(held);
+        let after = FolderLock::try_acquire(&dir, Writer::Mcp).map(drop);
+        drop(copy);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(after.is_ok(), "{after:?}");
     }
 
     /// A crashed holder leaves its line in the file but no OS lock, so it
