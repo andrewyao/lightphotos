@@ -89,6 +89,13 @@ jobs:
         if: runner.os == 'Linux'
         run: ./scripts/check-glibc.sh target/${{ matrix.target }}/release/lightphotos target/${{ matrix.target }}/release/lightphotos-mcp
 
+      - name: Check the DLLs (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          rustup component add llvm-tools
+          ./scripts/check-windows-dlls.sh target/${{ matrix.target }}/release/lightphotos.exe target/${{ matrix.target }}/release/lightphotos-mcp.exe
+
       # Puts the Developer ID certificate in a throwaway keychain and the
       # notary API key on disk for make-dmg.sh. A tag build without the
       # secrets fails; a manual run without them ships ad-hoc signed.
@@ -159,6 +166,7 @@ jobs:
             ${{ matrix.name }}.dmg
             ${{ matrix.name }}.tar.gz
             ${{ matrix.name }}.zip
+          if-no-files-found: error
 
   release:
     needs: build

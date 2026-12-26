@@ -4,3 +4,9 @@
 # this table, so its SIMD flag lives in scripts/web-env.sh.
 [target.'cfg(target_arch = "x86_64")']
 rustflags = ["-C", "target-cpu=x86-64-v2"]
+
+# Links the Visual C++ runtime into the program. Windows does not include
+# VCRUNTIME140.dll, so without this the app needs a separate Microsoft install.
+# cargo joins these flags with the ones above.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]
