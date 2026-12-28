@@ -35,6 +35,10 @@ pub(crate) use sync::{
     sync_month, thumbnail, Access, Change, Synced,
 };
 
+#[cfg(all(target_os = "macos", feature = "apple-photos"))]
+#[cfg(test)]
+pub(crate) use sync::evict_all;
+
 /// The mirror's folder name, which the folder tree shows.
 #[cfg(target_os = "macos")]
 const ROOT_NAME: &str = "Apple Photos";

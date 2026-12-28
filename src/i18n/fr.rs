@@ -74,6 +74,7 @@ pub static FR: Strings = Strings {
     info_name: "Nom",
     info_dimensions: "Dimensions",
     info_modified: "Modifié",
+    info_in_icloud: "L'original n'est pas téléchargé. Ouvrez la photo pour l'obtenir avec ses données d'appareil.",
     info_make: "Marque",
     info_model: "Modèle",
     info_lens: "Objectif",

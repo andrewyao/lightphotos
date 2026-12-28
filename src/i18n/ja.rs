@@ -74,6 +74,7 @@ pub static JA: Strings = Strings {
     info_name: "名前",
     info_dimensions: "寸法",
     info_modified: "変更日時",
+    info_in_icloud: "オリジナルはダウンロードされていません。写真を開くと、カメラ情報とともにダウンロードします。",
     info_make: "メーカー",
     info_model: "モデル",
     info_lens: "レンズ",

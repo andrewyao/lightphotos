@@ -143,6 +143,14 @@ pub(crate) fn evict() {
     }
 }
 
+/// Turns every downloaded original back into a stub.
+#[cfg(test)]
+pub(crate) fn evict_all() {
+    if let Some(root) = root() {
+        mirror::evict_to(root, 0);
+    }
+}
+
 /// Moves the photos at `paths` to Photos' Recently Deleted in one step, so
 /// macOS asks the user once, and then removes their files here. `Ok(false)`
 /// when the user said no.

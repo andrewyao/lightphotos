@@ -74,6 +74,7 @@ pub static ZH_HANS: Strings = Strings {
     info_name: "名称",
     info_dimensions: "尺寸",
     info_modified: "修改时间",
+    info_in_icloud: "原片尚未下载。打开照片即可下载原片和相机信息。",
     info_make: "制造商",
     info_model: "型号",
     info_lens: "镜头",

@@ -74,6 +74,7 @@ pub static ZH_HANT: Strings = Strings {
     info_name: "名稱",
     info_dimensions: "尺寸",
     info_modified: "修改時間",
+    info_in_icloud: "尚未下載原始照片。開啟照片即可下載原始照片和相機資訊。",
     info_make: "製造商",
     info_model: "型號",
     info_lens: "鏡頭",

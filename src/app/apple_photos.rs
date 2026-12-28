@@ -560,5 +560,64 @@ pub(super) mod tests {
         crate::jobs::thumbnail::sweep_orphans(path.parent().unwrap());
         let after = cache.get_or_make(&path).unwrap();
         assert_eq!(after.width, 2, "read from the cache, not decoded again");
+
+        photos::evict_all();
+        assert!(photos::is_stub(&path));
+        crate::jobs::thumbnail::sweep_orphans(path.parent().unwrap());
+        let entries = || {
+            let dir = path.parent().unwrap().join(crate::sidecar::SIDECAR_DIR);
+            crate::navigation::list_subdirs(&dir).len() + std::fs::read_dir(dir).unwrap().count()
+        };
+        let kept = entries();
+        cache.get_or_make(&path).unwrap();
+        assert_eq!(entries(), kept, "the entry was still there");
+    }
+
+    #[test]
+    fn metadata_read_from_the_stub_is_dropped_when_the_original_lands() {
+        let _turn = kit::only(&TWO[..1]);
+        let mut app = browsing(1);
+        app.select_single(0);
+        let path = app.selected_path().unwrap();
+        app.exif_cache.insert(path.clone(), Default::default());
+        app.enter_loupe();
+        until(&mut app, "the original lands", |a| {
+            !photos::is_stub(&path) && a.apple_photos.downloading.is_empty()
+        });
+        assert!(!app.exif_cache.contains_key(&path));
+    }
+
+    #[test]
+    fn a_deleted_photo_that_comes_back_has_its_rating() {
+        let _turn = kit::only(TWO);
+        let mut app = browsing(2);
+        let path = app.playlist.as_ref().unwrap().entries()[0].clone();
+        app.set_rating_of(path.clone(), 4);
+        app.start_delete(vec![path.clone()]);
+        until(&mut app, "the delete ends", |a| !a.bulk_delete_running());
+        assert_eq!(app.visible.len(), 1);
+
+        kit::library().photos.push(kit::FakePhoto {
+            id: TWO[0].0.into(),
+            name: TWO[0].1.into(),
+            taken: std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(20_000 * 86_400),
+        });
+        let dir = path.parent().unwrap().to_path_buf();
+        app.sync_apple_photos_month(&dir);
+        until(&mut app, "it lists again", |a| a.visible.len() == 2);
+        wait_for_folder_store(&mut app);
+        assert_eq!(app.rating_of(&path), 4);
+    }
+
+    /// Sending and deleting reach the person's library on every device, so
+    /// they stay with the person.
+    #[test]
+    fn no_command_sends_or_deletes() {
+        for command in crate::command::Command::examples() {
+            let id = command.id();
+            for word in ["send", "delete", "trash", "photos"] {
+                assert!(!id.contains(word), "{id}");
+            }
+        }
     }
 }

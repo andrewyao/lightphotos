@@ -496,7 +496,7 @@ flowchart LR
 - If a photo leaves Photos, its file goes but its sidecar stays. The edits come
   back if the photo comes back.
 - LightPhotos changes the library only through Send to Apple Photos and through
-  delete. An agent can do neither.
+  delete. No `Command` does either, so an agent cannot.
 
 ### Memory budget
 

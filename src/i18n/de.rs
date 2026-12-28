@@ -74,6 +74,7 @@ pub static DE: Strings = Strings {
     info_name: "Name",
     info_dimensions: "Abmessungen",
     info_modified: "Geändert",
+    info_in_icloud: "Das Original ist nicht geladen. Öffnen Sie das Foto, um es mit den Kameradaten zu laden.",
     info_make: "Hersteller",
     info_model: "Modell",
     info_lens: "Objektiv",

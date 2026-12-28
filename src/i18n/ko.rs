@@ -74,6 +74,7 @@ pub static KO: Strings = Strings {
     info_name: "이름",
     info_dimensions: "치수",
     info_modified: "수정일",
+    info_in_icloud: "원본을 다운로드하지 않았어요. 사진을 열면 카메라 정보와 함께 다운로드해요.",
     info_make: "제조사",
     info_model: "모델",
     info_lens: "렌즈",

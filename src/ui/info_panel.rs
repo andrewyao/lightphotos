@@ -211,6 +211,9 @@ fn draw_info_page(ui: &mut egui::Ui, app: &App) {
             );
         });
     }
+    if crate::apple_photos::is_stub(&path) {
+        form.section(ui, "", |ui| form::hint(ui, t().info_in_icloud));
+    }
     for group in &info_groups(&path, meta, app.stored_location(&path)) {
         form.section(ui, group.title, |ui| {
             for (label, value) in &group.rows {

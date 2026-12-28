@@ -459,6 +459,8 @@ pub struct Strings {
     pub info_name: &'static str,
     pub info_dimensions: &'static str,
     pub info_modified: &'static str,
+    /// In place of the camera data of an Apple Photos photo not downloaded.
+    pub info_in_icloud: &'static str,
     pub info_make: &'static str,
     pub info_model: &'static str,
     pub info_lens: &'static str,
