@@ -104,6 +104,23 @@ fn samples_button(ui: &mut egui::Ui, app: &App, width: f32, out: &mut FrameOutpu
     }
 }
 
+/// Under Open Folder, for someone whose photos are all in Apple Photos.
+fn apple_photos_button(ui: &mut egui::Ui, app: &App, width: f32, out: &mut FrameOutput) {
+    ui.add_space(font_size::px(ui.style(), 12.0));
+    let label = egui::RichText::new(t().apple_photos).size(font_size::px(ui.style(), 16.0));
+    let button = egui::Button::new(label)
+        .corner_radius(10.0)
+        .min_size(egui::vec2(width, font_size::px(ui.style(), 40.0)));
+    if ui
+        .add_enabled(!app.folder_pick_pending(), button)
+        .on_hover_text(t().apple_photos_tip)
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked()
+    {
+        out.actions.push(UiAction::OpenApplePhotos);
+    }
+}
+
 const TILE: f32 = crate::app::GRID_CELL_PT;
 /// How far the overlay darkens the placeholder layout behind the card, and
 /// the card's widest.
@@ -207,6 +224,9 @@ fn content(ui: &mut egui::Ui, app: &App, out: &mut FrameOutput) {
                             open_folder_button(ui, app, size, out);
                             #[cfg(target_arch = "wasm32")]
                             samples_button(ui, app, size.x, out);
+                            if crate::app::apple_photos::AVAILABLE {
+                                apple_photos_button(ui, app, size.x, out);
+                            }
                             ui.add_space(font_size::px(ui.style(), 20.0));
                             allow_note(ui);
                             if ui.link(t().take_tour).on_hover_text(t().tour_tip).clicked() {

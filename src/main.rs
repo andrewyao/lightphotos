@@ -738,8 +738,6 @@ fn main() {
     // Before `--drive` too, which moves the settings to a scratch folder: a
     // sandboxed run reaches the folders the person has already picked.
     shell::access::restore_all();
-    #[cfg(all(target_os = "macos", feature = "apple-photos"))]
-    apple_photos::evict();
 
     match shell::drive::Args::from_env() {
         Ok(Some(args)) => std::process::exit(shell::drive::run(args)),
@@ -749,6 +747,10 @@ fn main() {
             std::process::exit(2);
         }
     }
+
+    // After `--drive`, whose runs keep a mirror of their own.
+    #[cfg(all(target_os = "macos", feature = "apple-photos"))]
+    apple_photos::evict();
 
     // The path argument is optional. Without one the app opens on the landing
     // page. A packaged .app may instead get its path from Finder later.
