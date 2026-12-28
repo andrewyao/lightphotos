@@ -189,15 +189,38 @@ pub struct FilterParams {
     /// The labels shown; an empty list clears the label filter.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub labels: Option<Vec<ColorLabel>>,
+    /// Shows only photos of what this describes, best match first. `null`
+    /// ends the search.
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub search: Option<Option<String>>,
 }
+
+/// The model reads 64 tokens, which this is always enough for.
+pub const MAX_SEARCH_CHARS: usize = 300;
 
 impl FilterParams {
     pub fn validate(&self) -> Result<(), CommandError> {
-        if self.rating.is_none() && self.flag.is_none() && self.labels.is_none() {
+        if self.rating.is_none()
+            && self.flag.is_none()
+            && self.labels.is_none()
+            && self.search.is_none()
+        {
             return Err(CommandError::bad_params(
                 "view.filter",
-                "give rating, flag, labels or a mix".into(),
+                "give rating, flag, labels, search or a mix".into(),
             ));
+        }
+        if let Some(Some(text)) = &self.search {
+            if text.trim().is_empty() || text.chars().count() > MAX_SEARCH_CHARS {
+                return Err(CommandError::bad_params(
+                    "view.filter",
+                    format!("search takes 1 to {MAX_SEARCH_CHARS} characters, or null to end it"),
+                ));
+            }
         }
         Ok(())
     }
@@ -1316,6 +1339,7 @@ impl Command {
                 })),
                 flag: Some(FlagShown::Picked),
                 labels: None,
+                search: None,
             }),
             Command::Sort(SortParams {
                 by: SortKey::Rating,

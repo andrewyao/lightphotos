@@ -7,6 +7,8 @@ pub(crate) mod cache_limits;
 pub(crate) mod index;
 pub(crate) mod loader;
 pub(crate) mod photo_job;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod query;
 pub(crate) mod score;
 pub(crate) mod thumbnail;
 pub(crate) mod tier;

@@ -6,8 +6,11 @@
 //! The image and text towers load separately: indexing needs only the image
 //! tower, a search only the text tower.
 
-use std::path::Path;
+use std::collections::HashMap;
+use std::io::{Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
 
+use crate::search::store::PhotoVector;
 use candle_core::{DType, Device, Tensor};
 use candle_nn::{Module, VarBuilder};
 use candle_transformers::models::siglip;
@@ -51,7 +54,8 @@ pub struct Rgba8<'a> {
 /// The model's config is a few hundred bytes; anything far larger is not it.
 const MAX_CONFIG_BYTES: usize = 64 << 10;
 const MAX_TOKENIZER_BYTES: usize = 64 << 20;
-const MAX_WEIGHTS_BYTES: usize = 2 << 30;
+const MAX_HEADER_BYTES: u64 = 16 << 20;
+const MAX_TENSOR_BYTES: u64 = 2 << 30;
 
 /// The GPU through Metal on macOS, else the CPU.
 fn device() -> Device {
@@ -70,18 +74,91 @@ fn read(dir: &Path, name: &str, max: usize) -> Result<Vec<u8>, VectorError> {
     }
 }
 
-fn load(dir: &Path) -> Result<(siglip::Config, VarBuilder<'static>, Device), VectorError> {
+/// Loads the config and the weights of one tower, `prefix`.
+fn load(
+    dir: &Path,
+    prefix: &str,
+) -> Result<(siglip::Config, VarBuilder<'static>, Device), VectorError> {
     let config: siglip::Config =
         serde_json::from_slice(&read(dir, "config.json", MAX_CONFIG_BYTES)?)
             .map_err(|e| VectorError::Load(format!("config.json: {e}")))?;
     let device = device();
-    // Read whole rather than mapped: mapping a file is `unsafe` in candle,
-    // and a file changed under the mapping would be undefined behavior. The
-    // buffer is dropped once the tower has copied its tensors out.
-    let weights = read(dir, "model.safetensors", MAX_WEIGHTS_BYTES)?;
-    let vb = VarBuilder::from_buffered_safetensors(weights, DType::F32, &device)
-        .map_err(|e| VectorError::Load(e.to_string()))?;
+    let name = "model.safetensors";
+    let mut file = std::fs::File::open(dir.join(name))
+        .map_err(|e| VectorError::Load(format!("{name}: {e}")))?;
+    let tensors = read_tensors(&mut file, &format!("{prefix}."), &device)
+        .map_err(|e| VectorError::Load(format!("{name}: {e}")))?;
+    let vb = VarBuilder::from_tensors(tensors, DType::F32, &device).pp(prefix);
     Ok((config, vb, device))
+}
+
+/// One tensor in a safetensors header.
+#[derive(serde::Deserialize)]
+struct TensorEntry {
+    dtype: String,
+    shape: Vec<usize>,
+    /// Start and end, counted from the end of the header.
+    data_offsets: (u64, u64),
+}
+
+/// The tensors of the safetensors `file` whose names start with `prefix`,
+/// read one at a time. The other tower's weights never reach memory, and no
+/// copy of the file stays behind. Mapping the file would do that too, but it
+/// is `unsafe` in candle, and a file changed under the mapping would be
+/// undefined behavior.
+fn read_tensors(
+    file: &mut (impl Read + Seek),
+    prefix: &str,
+    device: &Device,
+) -> Result<HashMap<String, Tensor>, String> {
+    let mut len = [0u8; 8];
+    file.read_exact(&mut len).map_err(|e| e.to_string())?;
+    let len = u64::from_le_bytes(len);
+    if len > MAX_HEADER_BYTES {
+        return Err("its header is larger than expected".into());
+    }
+    let mut header = vec![0u8; len as usize];
+    file.read_exact(&mut header).map_err(|e| e.to_string())?;
+    let header: HashMap<String, serde_json::Value> =
+        serde_json::from_slice(&header).map_err(|e| e.to_string())?;
+    let data_start = len + 8;
+
+    let mut out = HashMap::new();
+    for (name, entry) in header {
+        if !name.starts_with(prefix) {
+            continue;
+        }
+        let entry: TensorEntry =
+            serde_json::from_value(entry).map_err(|e| format!("{name}: {e}"))?;
+        if entry.dtype != "F32" {
+            return Err(format!("{name} is {}, not F32", entry.dtype));
+        }
+        let (start, end) = entry.data_offsets;
+        let bytes = entry
+            .shape
+            .iter()
+            .try_fold(4u64, |n, &d| n.checked_mul(d as u64))
+            .filter(|&n| n <= MAX_TENSOR_BYTES && end.checked_sub(start) == Some(n))
+            .ok_or_else(|| format!("{name} has a size that doesn't match its shape"))?;
+        let at = data_start
+            .checked_add(start)
+            .ok_or_else(|| format!("{name} is outside the file"))?;
+        file.seek(SeekFrom::Start(at)).map_err(|e| e.to_string())?;
+        // Grows as bytes arrive, so a header that promises more than the
+        // file holds can't allocate it.
+        let mut data = Vec::new();
+        file.by_ref()
+            .take(bytes)
+            .read_to_end(&mut data)
+            .map_err(|e| e.to_string())?;
+        if data.len() as u64 != bytes {
+            return Err(format!("{name} runs past the end of the file"));
+        }
+        let tensor = Tensor::from_raw_buffer(&data, DType::F32, &entry.shape, device)
+            .map_err(|e| format!("{name}: {e}"))?;
+        out.insert(name, tensor);
+    }
+    Ok(out)
 }
 
 /// A model vector as a unit-length `Vec`, or `BadOutput` for the wrong
@@ -117,9 +194,9 @@ pub struct ImageEncoder {
 impl ImageEncoder {
     /// Loads the image tower from a directory holding the model's files.
     pub fn load(dir: &Path) -> Result<Self, VectorError> {
-        let (config, vb, device) = load(dir)?;
+        let (config, vb, device) = load(dir, "vision_model")?;
         let cfg = &config.vision_config;
-        let model = siglip::VisionModel::new(cfg, true, vb.pp("vision_model"))
+        let model = siglip::VisionModel::new(cfg, true, vb)
             .map_err(|e| VectorError::Load(e.to_string()))?;
         Ok(Self {
             model,
@@ -151,10 +228,10 @@ pub struct QueryEncoder {
 impl QueryEncoder {
     /// Loads the text tower and its tokenizer.
     pub fn load(dir: &Path) -> Result<Self, VectorError> {
-        let (config, vb, device) = load(dir)?;
+        let (config, vb, device) = load(dir, "text_model")?;
         let cfg = &config.text_config;
-        let model = siglip::TextModel::new(cfg, vb.pp("text_model"))
-            .map_err(|e| VectorError::Load(e.to_string()))?;
+        let model =
+            siglip::TextModel::new(cfg, vb).map_err(|e| VectorError::Load(e.to_string()))?;
         let tokenizer =
             tokenizers::Tokenizer::from_bytes(read(dir, "tokenizer.json", MAX_TOKENIZER_BYTES)?)
                 .map_err(|e| VectorError::Load(format!("tokenizer.json: {e}")))?;
@@ -171,13 +248,15 @@ impl QueryEncoder {
     /// The query's unit vector. A query longer than the model reads is cut
     /// to what it reads.
     pub fn embed(&self, query: &str) -> Result<Vec<f32>, VectorError> {
-        let query = query.trim();
+        // The model learned from lowercase text, and its tokenizer doesn't do
+        // this itself: "Flower Closeup" would match fewer photos.
+        let query = query.trim().to_lowercase();
         if query.is_empty() {
             return Err(VectorError::EmptyQuery);
         }
         let encoding = self
             .tokenizer
-            .encode(query, true)
+            .encode(query.as_str(), true)
             .map_err(|e| VectorError::Model(e.to_string()))?;
         let ids = padded(encoding.get_ids(), self.max_len, self.pad);
         let input = Tensor::new(ids.as_slice(), &self.device)
@@ -186,6 +265,38 @@ impl QueryEncoder {
         let out = self.model.forward(&input).map_err(model_err)?;
         unit(&out, self.dim)
     }
+}
+
+/// How far below the best match, as a cosine, a photo still counts as one.
+/// Five of the model's logits. On the 11 labelled queries of the search
+/// prototype it kept 0.89 of the right photos at 0.85 precision; the best
+/// fixed count, ten, kept 0.88 at 0.72.
+const MATCH_MARGIN: f32 = 0.044;
+
+/// Below this cosine nothing is a match, so a search for something no photo
+/// shows comes back empty rather than with the least wrong photos. On 23
+/// photos the best score was at most 0.068 for each of 13 queries nothing
+/// there showed, and at least 0.092 for each of 10 something did.
+const MATCH_FLOOR: f32 = 0.08;
+
+/// The photos that match `query`, best first. Every vector is unit length,
+/// so the dot product is the cosine. One of another length matches nothing.
+pub fn matches(query: &[f32], photos: &[PhotoVector]) -> Vec<PathBuf> {
+    let mut scored: Vec<(f32, &PathBuf)> = photos
+        .iter()
+        .filter(|(_, v)| v.len() == query.len())
+        .map(|(p, v)| (query.iter().zip(v).map(|(a, b)| a * b).sum(), p))
+        .filter(|(score, _): &(f32, _)| *score >= MATCH_FLOOR)
+        .collect();
+    scored.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let cut = scored
+        .first()
+        .map_or(f32::INFINITY, |(best, _)| best - MATCH_MARGIN);
+    scored
+        .into_iter()
+        .take_while(|(score, _)| *score >= cut)
+        .map(|(_, p)| p.clone())
+        .collect()
 }
 
 /// `ids` cut or padded to exactly `len`, as the text tower takes them.
@@ -338,6 +449,88 @@ mod tests {
         assert_eq!(normalized(vec![0.0, 0.0], 2), None);
     }
 
+    fn weights(header: &str, data: &[u8]) -> std::io::Cursor<Vec<u8>> {
+        let mut file = (header.len() as u64).to_le_bytes().to_vec();
+        file.extend(header.as_bytes());
+        file.extend(data);
+        std::io::Cursor::new(file)
+    }
+
+    #[test]
+    fn only_the_tensors_asked_for_are_read() {
+        let mut file = weights(
+            r#"{"__metadata__":{"format":"pt"},
+                "text.a":{"dtype":"F32","shape":[2],"data_offsets":[4,12]},
+                "image.b":{"dtype":"F32","shape":[1],"data_offsets":[0,4]}}"#,
+            &[9.0f32, 1.0, 2.0].map(f32::to_le_bytes).concat(),
+        );
+        let got = read_tensors(&mut file, "text.", &Device::Cpu).unwrap();
+        assert_eq!(got.len(), 1);
+        assert_eq!(got["text.a"].to_vec1::<f32>().unwrap(), [1.0, 2.0]);
+    }
+
+    #[test]
+    fn malformed_weights_are_an_error_not_a_panic() {
+        let tensor = |shape: &str, offsets: &str| {
+            format!(r#"{{"t.a":{{"dtype":"F32","shape":{shape},"data_offsets":{offsets}}}}}"#)
+        };
+        let max = u64::MAX;
+        for header in [
+            "not json".to_string(),
+            tensor("[2]", "[0,4]"),
+            tensor("[1]", "[4,0]"),
+            tensor("[1]", "[100,104]"),
+            tensor("[100]", "[0,400]"),
+            tensor("[1]", &format!("[{},{max}]", max - 4)),
+            tensor("[18446744073709551615,8]", "[0,4]"),
+            r#"{"t.a":{"dtype":"F16","shape":[2],"data_offsets":[0,4]}}"#.to_string(),
+        ] {
+            let mut file = weights(&header, &[0; 4]);
+            assert!(
+                read_tensors(&mut file, "t.", &Device::Cpu).is_err(),
+                "{header}"
+            );
+        }
+        for bytes in [&[][..], &[1, 2, 3], &[0xff; 8], &[200, 0, 0, 0, 0, 0, 0, 0]] {
+            let mut file = std::io::Cursor::new(bytes);
+            assert!(read_tensors(&mut file, "t.", &Device::Cpu).is_err());
+        }
+    }
+
+    fn at(name: &str, cosine: f32) -> PhotoVector {
+        (
+            PathBuf::from(name),
+            vec![cosine, (1.0 - cosine * cosine).sqrt()],
+        )
+    }
+
+    fn names(found: Vec<PathBuf>) -> Vec<String> {
+        found.iter().map(|p| p.display().to_string()).collect()
+    }
+
+    #[test]
+    fn matches_come_best_first_and_stop_well_below_the_best() {
+        let photos = [at("close", 0.13), at("far", 0.09), at("best", 0.15)];
+        assert_eq!(names(matches(&[1.0, 0.0], &photos)), ["best", "close"]);
+    }
+
+    #[test]
+    fn a_query_nothing_shows_matches_nothing() {
+        let photos = [at("a", 0.05), at("b", 0.04)];
+        assert!(matches(&[1.0, 0.0], &photos).is_empty());
+        assert!(matches(&[1.0, 0.0], &[]).is_empty());
+    }
+
+    #[test]
+    fn a_damaged_vector_never_matches() {
+        let photos = [
+            (PathBuf::from("nan"), vec![f32::NAN, 0.0]),
+            (PathBuf::from("short"), vec![1.0]),
+            at("good", 0.15),
+        ];
+        assert_eq!(names(matches(&[1.0, 0.0], &photos)), ["good"]);
+    }
+
     #[test]
     fn query_tokens_are_cut_or_padded_to_the_model_length() {
         assert_eq!(padded(&[5, 6, 7], 5, 1), vec![5, 6, 7, 1, 1]);
@@ -364,5 +557,6 @@ mod tests {
             v.iter().zip(&t).map(|(a, b)| a * b).sum()
         };
         assert!(dot("a red square") > dot("a dog playing in the grass"));
+        assert_eq!(dot("A Red SQUARE"), dot("a red square"));
     }
 }

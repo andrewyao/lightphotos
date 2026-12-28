@@ -129,7 +129,9 @@ pub(super) fn draw_grid(ui: &mut egui::Ui, app: &mut App, out: &mut FrameOutput)
         app.set_grid_cols(cols);
 
         let len = app.visible_len();
-        if len == 0 && (app.filter().is_some() || app.eyes_filter_on()) {
+        if len == 0
+            && (app.filter().is_some() || app.eyes_filter_on() || app.search_ranks().is_some())
+        {
             no_matches(ui, app, out);
             return;
         }
@@ -204,9 +206,27 @@ fn no_matches(ui: &mut egui::Ui, app: &App, out: &mut FrameOutput) {
     let t = crate::i18n::t();
     ui.vertical_centered(|ui| {
         ui.add_space(ui.available_height() * 0.35);
-        ui.label(egui::RichText::new(t.no_filter_matches).size(font_size::px(ui.style(), 16.0)));
+        // A search can't match a photo it has not looked at, so with some of
+        // those the filter is not what to blame.
+        let unindexed = app.search_unindexed().len();
+        let why = match unindexed {
+            0 => t.no_filter_matches.to_string(),
+            n => (t.n_not_indexed)(n),
+        };
+        ui.label(egui::RichText::new(why).size(font_size::px(ui.style(), 16.0)));
         ui.add_space(8.0);
+        #[cfg(not(target_arch = "wasm32"))]
+        if unindexed > 0 && app.index_progress().is_none() {
+            if ui.button(t.index_unindexed).clicked() {
+                out.actions.push(UiAction::IndexUnindexed);
+            }
+            ui.add_space(8.0);
+        }
         if ui.button(t.show_all_photos).clicked() {
+            #[cfg(not(target_arch = "wasm32"))]
+            if app.search_text().is_some() {
+                out.actions.push(UiAction::Search(String::new()));
+            }
             out.actions.push(UiAction::SetFilter(None));
             out.actions
                 .push(UiAction::SetFlagFilter(crate::navigation::FlagSet::ALL));

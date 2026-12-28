@@ -495,7 +495,18 @@ pub(super) fn grid_toolbar(ui: &mut egui::Ui, app: &App, out: &mut FrameOutput) 
                         if control.starts_group() {
                             ui.separator();
                         }
-                        let resp = control.widget(ui, app, out);
+                        // A search puts its best match first, whatever the sort.
+                        let sorts = matches!(
+                            control,
+                            ToolbarControl::Sort | ToolbarControl::SortDirection
+                        );
+                        let resp = if sorts && app.search_ranks().is_some() {
+                            ui.add_enabled_ui(false, |ui| control.widget(ui, app, out))
+                                .inner
+                                .on_disabled_hover_text(t.search_order_tip)
+                        } else {
+                            control.widget(ui, app, out)
+                        };
                         if resp.clicked() && !matches!(control, ToolbarControl::Sort) {
                             out.actions.push(control.action(app));
                         }
@@ -511,26 +522,6 @@ pub(super) fn grid_toolbar(ui: &mut egui::Ui, app: &App, out: &mut FrameOutput) 
                             out.actions.push(UiAction::CancelScoring);
                         }
                     }
-                    #[cfg(not(target_arch = "wasm32"))]
-                    {
-                        let line = if let Some((done, total)) = app.search_model_progress() {
-                            Some((t.downloading_search_model)(
-                                done / 1_000_000,
-                                total / 1_000_000,
-                            ))
-                        } else {
-                            app.index_progress()
-                                .map(|(done, total)| (t.indexing_progress)(done, total))
-                        };
-                        if let Some(line) = line {
-                            ui.separator();
-                            ui.weak(line);
-                            if ui.small_button(t.cancel).clicked() {
-                                out.actions.push(UiAction::CancelIndexing);
-                            }
-                        }
-                    }
-
                     region_focus_marker(ui, app, Region::Toolbar);
                 });
             });

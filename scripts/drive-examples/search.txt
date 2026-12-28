@@ -1,0 +1,15 @@
+# Index the folder, then search it. Needs the search model in the app's own
+# models folder: without it the run stops at the download question.
+size 1200 800
+idle
+key cmd+a
+run {"id":"photo.index"}
+idle
+run {"id":"view.filter","params":{"search":"flower"}}
+idle
+state
+shot search
+run {"id":"view.filter","params":{"search":null}}
+idle
+state
+quit

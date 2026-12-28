@@ -295,8 +295,8 @@ one:
   every cached and queued Loupe decode and starts a new generation. A result from an older
   generation is dropped. A folder change and the Apple tone curve setting
   call it.
-- Other pools run apart from the queue: `Exporter`, `ScorePool` and
-  `IndexPool` (`worker_pool.rs`), and `FacePool`.
+- Other pools run apart from the queue: `Exporter`, `ScorePool`,
+  `IndexPool` and `QueryPool` (`worker_pool.rs`), and `FacePool`.
 
 **The Loupe cache tiers.** Each tier is an LRU (`jobs/tier.rs`) with a count
 cap and a byte cap (`jobs/cache_limits.rs`):
@@ -1012,11 +1012,36 @@ candle, Metal on macOS, else CPU"]
     stale --> pool --> enc --> db
 ```
 
+A search covers the open folder. It is one more filter of the Grid
+(`App::recompute_cells`), and it sets the order.
+
+```mermaid
+flowchart TD
+    q["Search field, or view.filter {search}
+App::run_search"]
+    pool["QueryPool: 1 worker (jobs/query.rs)"]
+    enc["QueryEncoder (search/vector.rs)"]
+    vec["SearchStore::vectors
+this folder, files not changed since"]
+    rank["vector::matches
+best first, near the best, above a floor"]
+    land["App::land_search
+drops the answer of a replaced search"]
+    grid["recompute_cells: filter and order"]
+    q --> pool --> enc --> rank
+    pool --> vec --> rank --> land --> grid
+```
+
+- `vector::MATCH_MARGIN` and `MATCH_FLOOR` set how many photos a search
+  shows. Both come from measured queries. The comments give the numbers.
+- The query worker keeps the text model while a search is on. The App drops
+  the worker when the search ends or the folder closes.
+- When an indexing run ends, the search on screen runs again.
 - The models download on first use, after the user agrees, to
   `<config dir>/models/<model id>/`. Each file has a pinned revision, size
   and SHA-256. A file that does not match is deleted.
-- The weights load into memory, not through a file map. A file map is
-  `unsafe` in candle.
+- An encoder reads only the tensors of its own tower, one at a time. It does
+  not use a file map, because a file map is `unsafe` in candle.
 - The App Store build has no network entitlement, so it has no search
   (`app::SEARCH_OFFERED`).
 - An Apple Photos photo whose original is not on this Mac is indexed from the
@@ -1048,6 +1073,7 @@ candle, Metal on macOS, else CPU"]
 | `search/vector.rs` | SigLIP2 image and query vectors through candle | Linux, macOS, Windows |
 | `search/store.rs` | The catalog's `search.sqlite` | Linux, macOS, Windows |
 | `jobs/index.rs` | The Index for Search worker | Linux, macOS, Windows |
+| `jobs/query.rs` | The search worker: query vector, then ranking | Linux, macOS, Windows |
 | `jobs/thumbnail.rs` | Decode-at-size for both the Loupe's screen-fit preview and Grid thumbnails, plus the on-disk `.thumb.jpg` cache in `.lightphotos/` | macOS (ImageIO) + Linux/Windows (`kamadak-exif`/`rawler`); wasm32 keeps the same entry naming through `web/web_thumb_cache.rs` |
 | `decode/image_encode.rs` | JPEG write for export | macOS (ImageIO) / Linux/Windows (`mozjpeg-rs`) |
 | `apple_photos/kit.rs` | Every PhotoKit call | macOS, `apple-photos` feature |

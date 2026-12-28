@@ -59,6 +59,9 @@ impl From<rusqlite::Error> for StoreError {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ConfigId(i64);
 
+/// A photo and its unit vector.
+pub type PhotoVector = (PathBuf, Vec<f32>);
+
 pub struct SearchStore {
     conn: Connection,
 }
@@ -223,35 +226,46 @@ impl SearchStore {
         Ok(())
     }
 
-    /// Every photo's vector under `config`. A row whose blob isn't `dim`
-    /// floats is skipped: it can only come from a damaged file.
+    /// The vectors under `config` of those `photos` whose file is as it was
+    /// when it was indexed, by the fingerprint `key` gives, then the photos
+    /// with none. A row whose blob isn't `dim` floats counts as none: it can
+    /// only come from a damaged file.
     pub fn vectors(
         &self,
+        photos: &[PathBuf],
         config: ConfigId,
         dim: usize,
-    ) -> Result<Vec<(PathBuf, Vec<f32>)>, StoreError> {
+        key: impl Fn(&Path) -> Option<i64>,
+    ) -> Result<(Vec<PhotoVector>, Vec<PathBuf>), StoreError> {
         let mut query = self.conn.prepare_cached(
-            "SELECT p.path, e.vec FROM embedding e JOIN photo p ON p.id = e.photo_id
-             WHERE e.config_id = ?1",
+            "SELECT p.key, e.vec FROM photo p JOIN embedding e ON e.photo_id = p.id
+             WHERE p.path = ?1 AND e.config_id = ?2",
         )?;
-        let rows = query.query_map(params![config.0], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?))
-        })?;
-        let mut out = Vec::new();
-        for row in rows {
-            let (path, blob) = row?;
-            if blob.len() != dim.saturating_mul(4) {
-                continue;
+        let mut found = Vec::new();
+        let mut missing = Vec::new();
+        for photo in photos {
+            let row: Option<(i64, Vec<u8>)> = match photo.to_str() {
+                Some(path) => query
+                    .query_row(params![path, config.0], |r| Ok((r.get(0)?, r.get(1)?)))
+                    .optional()?,
+                None => None,
+            };
+            match row {
+                Some((stored, blob))
+                    if blob.len() == dim.saturating_mul(4) && key(photo) == Some(stored) =>
+                {
+                    let vec = blob
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .map(|b| f32::from_le_bytes(*b))
+                        .collect();
+                    found.push((photo.clone(), vec));
+                }
+                _ => missing.push(photo.clone()),
             }
-            let vec = blob
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .map(|b| f32::from_le_bytes(*b))
-                .collect();
-            out.push((PathBuf::from(path), vec));
         }
-        Ok(out)
+        Ok((found, missing))
     }
 }
 
@@ -325,9 +339,15 @@ mod tests {
             .unwrap();
         assert_eq!(
             store.stale(&[a.clone(), b.clone()], siglip, key).unwrap(),
-            vec![b]
+            vec![b.clone()]
         );
-        assert_eq!(store.vectors(siglip, 2).unwrap(), vec![(a, vec![0.6, 0.8])]);
+        let c = s.0.join("missing.jpg");
+        assert_eq!(
+            store
+                .vectors(&[a.clone(), b.clone(), c.clone()], siglip, 2, key)
+                .unwrap(),
+            (vec![(a, vec![0.6, 0.8])], vec![b, c])
+        );
     }
 
     #[test]
@@ -359,14 +379,15 @@ mod tests {
         let one = store.config("vector", "one", "{}").unwrap();
         let two = store.config("vector", "two", "{}").unwrap();
         let p = Path::new("/photos/a.jpg");
+        let all = [p.to_path_buf()];
         store.put_vector(p, 1, one, &[1.0]).unwrap();
         store.put_vector(p, 1, two, &[1.0]).unwrap();
         store.put_vector(p, 2, one, &[0.5]).unwrap();
         assert_eq!(
-            store.vectors(one, 1).unwrap(),
+            store.vectors(&all, one, 1, |_| Some(2)).unwrap().0,
             vec![(p.to_path_buf(), vec![0.5])]
         );
-        assert!(store.vectors(two, 1).unwrap().is_empty());
+        assert_eq!(store.vectors(&all, two, 1, |_| Some(2)).unwrap().1, all);
     }
 
     #[test]
@@ -376,7 +397,24 @@ mod tests {
         store
             .put_vector(Path::new("/p/a.jpg"), 1, c, &[1.0, 2.0, 3.0])
             .unwrap();
-        assert!(store.vectors(c, 2).unwrap().is_empty());
+        let all = [PathBuf::from("/p/a.jpg")];
+        let (found, missing) = store.vectors(&all, c, 2, |_| Some(1)).unwrap();
+        assert!(found.is_empty());
+        assert_eq!(missing, all);
+    }
+
+    #[test]
+    fn a_vector_of_a_file_changed_since_is_left_out() {
+        let s = scratch("vectors-stale");
+        let a = photo(&s.0, "a.jpg", b"aaaa");
+        let mut store = SearchStore::in_memory();
+        let c = store.config("vector", "m", "{}").unwrap();
+        store.put_vector(&a, key(&a).unwrap(), c, &[1.0]).unwrap();
+        std::fs::write(&a, b"a longer file").unwrap();
+        let all = [a];
+        let (found, missing) = store.vectors(&all, c, 1, key).unwrap();
+        assert!(found.is_empty());
+        assert_eq!(missing, all);
     }
 
     #[test]
@@ -425,7 +463,10 @@ mod tests {
         let store = SearchStore::open(&s.0).unwrap();
         let c = store.config("vector", "m", "{}").unwrap();
         assert_eq!(
-            store.vectors(c, 1).unwrap(),
+            store
+                .vectors(&[p.to_path_buf()], c, 1, |_| Some(7))
+                .unwrap()
+                .0,
             vec![(p.to_path_buf(), vec![1.0])]
         );
     }

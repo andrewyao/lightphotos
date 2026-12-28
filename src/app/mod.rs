@@ -1264,6 +1264,7 @@ impl App {
             let start = playlist.entry(start_index).map(Path::to_path_buf);
             self.playlist = Some(playlist);
             self.reset_eyes_filter();
+            self.forget_search();
             self.recompute_visible();
             self.sel = match self.place_of(start_index) {
                 nav::Place::Cell(p) => Some(p),
@@ -1513,6 +1514,7 @@ impl App {
         self.seed_mirrors(&playlist);
         self.playlist = Some(playlist);
         self.reset_eyes_filter();
+        self.forget_search();
         self.recompute_visible();
         self.clear_selection();
         self.set_anchor(&dir, true);
@@ -1867,6 +1869,10 @@ impl App {
                 ui::UiAction::IndexAll => self.index_all(),
                 #[cfg(not(target_arch = "wasm32"))]
                 ui::UiAction::IndexSelection => self.index_selection(),
+                #[cfg(not(target_arch = "wasm32"))]
+                ui::UiAction::Search(text) => self.run_search(&text),
+                #[cfg(not(target_arch = "wasm32"))]
+                ui::UiAction::IndexUnindexed => self.index_unindexed(),
                 #[cfg(not(target_arch = "wasm32"))]
                 ui::UiAction::AnswerSearchModel(yes) => self.answer_search_model(yes),
                 #[cfg(not(target_arch = "wasm32"))]

@@ -40,6 +40,8 @@ pub(crate) struct State {
     /// `[done, total]` while Index for Search runs.
     #[serde(skip_serializing_if = "Option::is_none")]
     indexing: Option<(usize, usize)>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    search: Option<Search>,
     /// That photo's masks, and the one the Masks page edits.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     masks: Vec<crate::develop::Mask>,
@@ -80,6 +82,14 @@ pub(crate) struct PhotoList {
     total: usize,
     /// Whether `photos` stops at [`PhotoList::MAX`].
     truncated: bool,
+}
+
+#[derive(serde::Serialize)]
+struct Search {
+    text: String,
+    running: bool,
+    /// Photos of the folder the search could not look at, for `photo.index`.
+    unindexed: usize,
 }
 
 #[derive(serde::Serialize)]
@@ -238,6 +248,11 @@ impl State {
             }),
             scoring: app.score_progress(),
             indexing: app.index_progress(),
+            search: app.search_text().map(|text| Search {
+                text: text.to_string(),
+                running: app.searching(),
+                unindexed: app.search_unindexed().len(),
+            }),
             masks: path
                 .as_ref()
                 .and_then(|p| app.masks.get(p).cloned())

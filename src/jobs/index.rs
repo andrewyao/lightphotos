@@ -11,6 +11,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use crate::search::models::SIGLIP2;
+use crate::search::store::{ConfigId, SearchStore, StoreError};
 use crate::search::vector::{ImageEncoder, Rgba8};
 use crate::worker_pool::WorkerPool;
 
@@ -90,6 +92,11 @@ impl IndexPool {
         self.outstanding = self.outstanding.saturating_sub(out.len());
         out
     }
+}
+
+/// The config the image vectors are stored under.
+pub fn vector_config(store: &SearchStore) -> Result<ConfigId, StoreError> {
+    store.config("vector", SIGLIP2.repo, SIGLIP2.revision)
 }
 
 /// The fingerprint the index keeps for `photo`. An Apple Photos stub and its

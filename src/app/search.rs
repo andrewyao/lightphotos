@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-//! "Index for Search": the App side of `crate::jobs::index`. It asks once
-//! before downloading the model, queues the photos the catalog's index lacks,
-//! keeps the worker fed, and stores each vector as it lands. The index is the
-//! catalog's, so a run carries on across a folder change.
+//! Search, and the "Index for Search" run that feeds it: the App side of
+//! `crate::jobs::index` and `crate::jobs::query`. Indexing asks once before
+//! downloading the model, queues the photos the catalog's index lacks, keeps
+//! the worker fed, and stores each vector as it lands. The index is the
+//! catalog's, so a run carries on across a folder change. A search narrows
+//! and orders the Grid like its other filters, and ends with the folder.
 
 use super::*;
 
@@ -21,8 +23,9 @@ mod native {
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
     use std::sync::{Arc, OnceLock};
 
-    use crate::jobs::index::{photo_key, IndexPool, IndexRequest};
+    use crate::jobs::index::{photo_key, vector_config, IndexPool, IndexRequest};
     use crate::jobs::photo_job::PhotoJob;
+    use crate::jobs::query::{QueryPool, QueryRequest};
     use crate::search::models::{ModelError, ModelStore, SIGLIP2};
     use crate::search::store::{ConfigId, SearchStore};
 
@@ -48,16 +51,44 @@ mod native {
         pool: Option<IndexPool>,
         job: Option<PhotoJob>,
         download: Option<Download>,
-        /// Photos waiting on the person's answer to the download question.
-        asking: Option<Vec<PathBuf>>,
+        /// What waits on the person's answer to the download question.
+        asking: Option<Waiting>,
+        query: Option<Query>,
+        /// Holds the text model, so it lives only while a search is on.
+        query_pool: Option<QueryPool>,
+        /// The last query's id. Never reused, so an answer to a search that
+        /// was cleared or replaced can't land in a later one.
+        last_query: u64,
+    }
+
+    /// What to do once the model is here.
+    #[derive(Default)]
+    struct Waiting {
+        index: Vec<PathBuf>,
+        search: Option<String>,
+    }
+
+    struct Query {
+        id: u64,
+        text: String,
+        /// Whether the answer to `id` is still out.
+        running: bool,
+        /// The newest answer. While a new query runs it is the last one's, so
+        /// the Grid doesn't flash the whole folder between two searches.
+        found: Option<Found>,
+    }
+
+    struct Found {
+        /// Each match's place, 0 for the best.
+        ranks: HashMap<PathBuf, usize>,
+        unindexed: Vec<PathBuf>,
     }
 
     struct Download {
         done: Arc<AtomicU64>,
         cancel: Arc<AtomicBool>,
         thread: std::thread::JoinHandle<Result<(), ModelError>>,
-        /// The photos to index once it lands.
-        then: Vec<PathBuf>,
+        then: Waiting,
     }
 
     impl App {
@@ -88,11 +119,14 @@ mod native {
                 return;
             };
             if let Some(download) = self.search.download.as_mut() {
-                download.then.extend(paths);
+                download.then.index.extend(paths);
             } else if models.is_ready(&SIGLIP2) {
                 self.queue_for_index(paths);
             } else {
-                self.search.asking = Some(paths);
+                self.search.asking = Some(Waiting {
+                    index: paths,
+                    search: None,
+                });
             }
             self.request_redraw();
         }
@@ -112,7 +146,7 @@ mod native {
             Ok(())
         }
 
-        /// The photos waiting on the download question, while it is asked.
+        /// Whether the download question is up.
         pub(crate) fn search_model_asked(&self) -> bool {
             self.search.asking.is_some()
         }
@@ -164,9 +198,7 @@ mod native {
             let dir = self.catalog.at().path().to_path_buf();
             if self.search.store.as_ref().is_none_or(|(d, ..)| *d != dir) {
                 let store = SearchStore::open(&dir).map_err(|e| e.to_string())?;
-                let config = store
-                    .config("vector", SIGLIP2.repo, SIGLIP2.revision)
-                    .map_err(|e| e.to_string())?;
+                let config = vector_config(&store).map_err(|e| e.to_string())?;
                 self.search.store = Some((dir, store, config));
             }
             match self.search.store.as_mut() {
@@ -211,7 +243,14 @@ mod native {
             {
                 if let Some(d) = self.search.download.take() {
                     match d.thread.join() {
-                        Ok(Ok(())) => self.queue_for_index(d.then),
+                        Ok(Ok(())) => {
+                            if !d.then.index.is_empty() {
+                                self.queue_for_index(d.then.index);
+                            }
+                            if let Some(text) = d.then.search {
+                                self.run_search(&text);
+                            }
+                        }
                         Ok(Err(ModelError::Cancelled)) => {}
                         Ok(Err(e)) => self.set_status(StatusKind::Error, e.to_string()),
                         Err(_) => {
@@ -273,6 +312,7 @@ mod native {
                         failed => (StatusKind::Error, (t.indexed_partial)(done - failed, total)),
                     };
                     self.set_status(kind, msg);
+                    self.repeat_search();
                 }
             }
             // The model holds over a gigabyte; let it go once the run is over.
@@ -283,7 +323,8 @@ mod native {
             if landed {
                 self.request_redraw();
             }
-            self.search.download.is_some()
+            self.pump_query()
+                || self.search.download.is_some()
                 || self.search.job.is_some()
                 || self.search.pool.as_ref().is_some_and(IndexPool::busy)
         }
@@ -309,6 +350,179 @@ mod native {
         pub(crate) fn index_progress(&self) -> Option<(usize, usize)> {
             self.search.job.as_ref().map(PhotoJob::progress)
         }
+
+        /// Show the open folder's photos that match `text`, best first. Empty
+        /// text clears the search. Does nothing in the Loupe, as `set_filter`
+        /// does not. Without the model, it asks to download it first.
+        pub(crate) fn run_search(&mut self, text: &str) {
+            let text = text.trim();
+            if !OFFERED || self.mode == ViewMode::Loupe || self.playlist.is_none() {
+                return;
+            }
+            if text.is_empty() {
+                self.clear_search();
+                return;
+            }
+            let Some(models) = models_dir().map(ModelStore::new) else {
+                self.set_status(StatusKind::Error, crate::i18n::t().no_models_dir.into());
+                return;
+            };
+            if let Some(download) = self.search.download.as_mut() {
+                download.then.search = Some(text.into());
+            } else if models.is_ready(&SIGLIP2) {
+                self.submit_query(text.into(), models.dir(&SIGLIP2));
+            } else {
+                self.search.asking = Some(Waiting {
+                    index: Vec::new(),
+                    search: Some(text.into()),
+                });
+            }
+            self.request_redraw();
+        }
+
+        fn submit_query(&mut self, text: String, model_dir: PathBuf) {
+            let Some(photos) = self.playlist.as_ref().map(|pl| pl.entries().to_vec()) else {
+                return;
+            };
+            if self.search.query_pool.is_none() {
+                self.search.query_pool = QueryPool::new(model_dir);
+            }
+            let catalog_dir = self.catalog.at().path().to_path_buf();
+            let Some(pool) = self.search.query_pool.as_mut() else {
+                self.set_status(StatusKind::Error, crate::i18n::t().search_failed.into());
+                return;
+            };
+            self.search.last_query += 1;
+            let id = self.search.last_query;
+            pool.submit(QueryRequest {
+                id,
+                text: text.clone(),
+                catalog_dir,
+                photos,
+            });
+            self.search.query = Some(Query {
+                id,
+                text,
+                running: true,
+                found: self.search.query.take().and_then(|q| q.found),
+            });
+        }
+
+        /// Search again for what is showing, now that more is indexed.
+        fn repeat_search(&mut self) {
+            let text = self.search.query.as_ref().map(|q| q.text.clone());
+            if let (Some(text), Some(models)) = (text, models_dir()) {
+                self.submit_query(text, ModelStore::new(models).dir(&SIGLIP2));
+            }
+        }
+
+        /// Land a finished search. True while one is out. In the Loupe it
+        /// waits, since a new order would move the photo on screen.
+        fn pump_query(&mut self) -> bool {
+            if self.mode == ViewMode::Loupe {
+                return false;
+            }
+            let answers = self
+                .search
+                .query_pool
+                .as_mut()
+                .map(QueryPool::poll)
+                .unwrap_or_default();
+            for (id, answer) in answers {
+                self.land_search(id, answer);
+            }
+            self.searching()
+        }
+
+        pub(super) fn land_search(
+            &mut self,
+            id: u64,
+            answer: Result<crate::jobs::query::Matches, String>,
+        ) {
+            let Some(query) = self.search.query.as_mut().filter(|q| q.id == id) else {
+                return;
+            };
+            match answer {
+                Ok(m) => {
+                    query.running = false;
+                    query.found = Some(Found {
+                        ranks: m.photos.into_iter().zip(0..).collect(),
+                        unindexed: m.unindexed,
+                    });
+                    self.grid_scroll_reset = true;
+                    self.recompute_visible();
+                }
+                Err(e) => {
+                    eprintln!("[search] {e}");
+                    self.clear_search();
+                    self.set_status(StatusKind::Error, crate::i18n::t().search_failed.into());
+                }
+            }
+            self.request_redraw();
+        }
+
+        /// Show the whole folder again, in the Grid's own order.
+        pub(crate) fn clear_search(&mut self) {
+            if self.search.query.is_none() {
+                return;
+            }
+            self.forget_search();
+            self.recompute_visible();
+            self.request_redraw();
+        }
+
+        /// End the search without touching the Grid, for a folder on its way
+        /// out.
+        pub(crate) fn forget_search(&mut self) {
+            self.search.query = None;
+            self.search.query_pool = None;
+            if let Some(d) = self.search.download.as_mut() {
+                d.then.search = None;
+            }
+        }
+
+        /// Whether a search is out and the Grid waits for it.
+        pub(crate) fn searching(&self) -> bool {
+            self.mode != ViewMode::Loupe && self.search.query.as_ref().is_some_and(|q| q.running)
+        }
+
+        /// The query typed last, while its search is on.
+        pub(crate) fn search_text(&self) -> Option<&str> {
+            self.search.query.as_ref().map(|q| q.text.as_str())
+        }
+
+        /// Each match's place in the search the Grid shows.
+        pub(crate) fn search_ranks(&self) -> Option<&HashMap<PathBuf, usize>> {
+            Some(&self.search.query.as_ref()?.found.as_ref()?.ranks)
+        }
+
+        /// The folder's photos the search shown could not look at.
+        pub(crate) fn search_unindexed(&self) -> &[PathBuf] {
+            self.search
+                .query
+                .as_ref()
+                .and_then(|q| q.found.as_ref())
+                .map_or(&[], |f| &f.unindexed)
+        }
+
+        pub(crate) fn index_unindexed(&mut self) {
+            self.index_paths(self.search_unindexed().to_vec());
+        }
+
+        /// A search out for `text`, as `submit_query` leaves it, with no
+        /// worker behind it.
+        #[cfg(test)]
+        pub(super) fn pretend_search(&mut self, text: &str) -> u64 {
+            self.search.last_query += 1;
+            let id = self.search.last_query;
+            self.search.query = Some(Query {
+                id,
+                text: text.into(),
+                running: true,
+                found: self.search.query.take().and_then(|q| q.found),
+            });
+            id
+        }
     }
 }
 
@@ -333,5 +547,123 @@ impl App {
 
     pub(crate) fn search_model_progress(&self) -> Option<(u64, u64)> {
         None
+    }
+
+    pub(crate) fn search_model_asked(&self) -> bool {
+        false
+    }
+
+    pub(crate) fn run_search(&mut self, _text: &str) {}
+
+    pub(crate) fn clear_search(&mut self) {}
+
+    pub(crate) fn forget_search(&mut self) {}
+
+    pub(crate) fn searching(&self) -> bool {
+        false
+    }
+
+    pub(crate) fn search_text(&self) -> Option<&str> {
+        None
+    }
+
+    pub(crate) fn search_ranks(&self) -> Option<&HashMap<PathBuf, usize>> {
+        None
+    }
+
+    pub(crate) fn search_unindexed(&self) -> &[PathBuf] {
+        &[]
+    }
+}
+
+#[cfg(test)]
+#[cfg(not(target_arch = "wasm32"))]
+mod tests {
+    use super::*;
+    use crate::app::test_support::{folder_app, visible_names};
+    use crate::jobs::query::Matches;
+
+    fn found(paths: &[PathBuf], matches: &[usize]) -> Matches {
+        Matches {
+            photos: matches.iter().map(|&i| paths[i].clone()).collect(),
+            unindexed: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_search_shows_its_matches_best_first_and_clearing_restores_the_sort() {
+        let (mut app, dir, paths) = folder_app("search-order", 4);
+        app.reverse_sort();
+        let id = app.pretend_search("a cat");
+        assert_eq!(visible_names(&app).len(), 4, "nothing hides until it lands");
+        app.land_search(id, Ok(found(&paths, &[2, 0, 3])));
+        assert_eq!(visible_names(&app), ["2.jpg", "0.jpg", "3.jpg"]);
+        app.clear_search();
+        assert_eq!(visible_names(&app), ["3.jpg", "2.jpg", "1.jpg", "0.jpg"]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_search_narrows_with_the_star_filter() {
+        let (mut app, dir, paths) = folder_app("search-stars", 3);
+        app.set_rating_of(paths[0].clone(), 5);
+        app.set_rating_of(paths[1].clone(), 5);
+        let id = app.pretend_search("a cat");
+        app.land_search(id, Ok(found(&paths, &[2, 1])));
+        app.set_filter(Some((crate::navigation::Cmp::Gte, 4)));
+        assert_eq!(visible_names(&app), ["1.jpg"]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_stack_shows_where_its_best_member_ranks() {
+        let (mut app, dir, paths) = folder_app("search-stack", 4);
+        app.selected = [0, 1].into();
+        app.sel = Some(0);
+        app.group_selected();
+        let id = app.pretend_search("a cat");
+        app.land_search(id, Ok(found(&paths, &[1, 3, 2])));
+        assert_eq!(visible_names(&app), ["0.jpg", "3.jpg", "2.jpg"]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_late_answer_to_a_replaced_or_cleared_search_is_dropped() {
+        let (mut app, dir, paths) = folder_app("search-late", 3);
+        let old = app.pretend_search("a cat");
+        let new = app.pretend_search("a dog");
+        app.land_search(old, Ok(found(&paths, &[0])));
+        assert!(app.searching());
+        assert_eq!(visible_names(&app).len(), 3);
+        app.land_search(new, Ok(found(&paths, &[1])));
+        assert_eq!(visible_names(&app), ["1.jpg"]);
+        app.clear_search();
+        app.land_search(new, Ok(found(&paths, &[1])));
+        assert_eq!(visible_names(&app).len(), 3);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_failed_search_shows_the_folder_and_says_so() {
+        let (mut app, dir, _) = folder_app("search-failed", 2);
+        let id = app.pretend_search("a cat");
+        app.land_search(id, Err("no memory".into()));
+        assert_eq!(visible_names(&app).len(), 2);
+        assert_eq!(app.search_text(), None);
+        assert_eq!(app.status().map(|(kind, _)| kind), Some(StatusKind::Error));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_sort_stays_put_while_a_search_orders_the_grid() {
+        let (mut app, dir, paths) = folder_app("search-sort", 3);
+        let before = app.sort_order();
+        let id = app.pretend_search("a cat");
+        app.land_search(id, Ok(found(&paths, &[2, 1])));
+        app.set_sort(GridSort::Rating);
+        app.reverse_sort();
+        assert_eq!(app.sort_order(), before);
+        assert_eq!(visible_names(&app), ["2.jpg", "1.jpg"]);
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

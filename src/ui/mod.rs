@@ -169,6 +169,12 @@ pub enum UiAction {
     /// model.
     #[cfg(not(target_arch = "wasm32"))]
     IndexSelection,
+    /// Search the folder for what this says; empty shows it all again.
+    #[cfg(not(target_arch = "wasm32"))]
+    Search(String),
+    /// Index the photos the search shown could not look at.
+    #[cfg(not(target_arch = "wasm32"))]
+    IndexUnindexed,
     /// The answer to the search model download question.
     #[cfg(not(target_arch = "wasm32"))]
     AnswerSearchModel(bool),
@@ -507,6 +513,8 @@ mod mask_overlay;
 mod modals;
 mod photo_menu;
 mod presets;
+#[cfg(not(target_arch = "wasm32"))]
+mod search;
 mod tabs;
 pub mod theme;
 /// `pub(crate)` so `app::nav` can walk `ToolbarControl`, the list the toolbar
@@ -858,13 +866,21 @@ fn folder_title_bar(ui: &mut egui::Ui, app: &App, out: &mut FrameOutput) {
                 out.actions.push(UiAction::EnterGrid);
             }
             if app.mode() != ViewMode::Loupe {
-                ui.label(
-                    egui::RichText::new(name)
-                        .size(font_size::px(ui.style(), 18.0))
-                        .strong(),
-                );
+                // The controls take their room first, so a long folder name is
+                // cut short rather than drawn over them.
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     toolbar::slideshow_buttons(ui, app, out);
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if crate::app::SEARCH_OFFERED {
+                        search::field(ui, app, out);
+                        search::status(ui, app, out);
+                    }
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        let name = egui::RichText::new(name)
+                            .size(font_size::px(ui.style(), 18.0))
+                            .strong();
+                        ui.add(egui::Label::new(name).truncate());
+                    });
                 });
             } else {
                 loupe_title(ui, app, name, out);
