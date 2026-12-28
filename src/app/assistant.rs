@@ -726,6 +726,7 @@ mod tests {
     #[test]
     fn an_open_panel_with_a_running_turn_asks_for_no_more_frames() {
         let (mut app, dir) = chatting("assistant-still");
+        focus_message_box(&mut app);
         app.assistant.draft = "warmer".into();
         app.assistant_action(AssistantAction::Send);
         let ctx = app.egui_ctx.clone();
@@ -736,6 +737,7 @@ mod tests {
                     egui::Pos2::ZERO,
                     egui::vec2(1400.0, 900.0),
                 )),
+                focused: true,
                 ..Default::default()
             };
             let out = ctx.run_ui(input, |ui| {
@@ -747,21 +749,46 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    #[test]
-    fn enter_sends_and_shift_enter_does_not() {
-        let (mut app, dir) = chatting("assistant-enter");
-        let t = crate::i18n::t();
-        let _ = frame(&mut app, Vec::new());
-        let (_, painted) = frame(&mut app, Vec::new());
-        let at = painted.pos_of(t.assistant_message);
+    /// Clicks into the message box, as a user about to type does.
+    fn focus_message_box(app: &mut App) {
+        let _ = frame(app, Vec::new());
+        let (_, painted) = frame(app, Vec::new());
+        let at = painted.pos_of(crate::i18n::t().assistant_message);
         let button = |pressed| egui::Event::PointerButton {
             pos: at,
             button: egui::PointerButton::Primary,
             pressed,
             modifiers: egui::Modifiers::NONE,
         };
-        let _ = frame(&mut app, vec![egui::Event::PointerMoved(at), button(true)]);
-        let _ = frame(&mut app, vec![button(false)]);
+        let _ = frame(app, vec![egui::Event::PointerMoved(at), button(true)]);
+        let _ = frame(app, vec![button(false)]);
+        assert!(app.egui_ctx.egui_wants_keyboard_input());
+    }
+
+    #[test]
+    fn no_chat_starts_until_the_panel_is_open() {
+        let (mut app, dir) = chatting("assistant-closed");
+        app.assistant.connect(|_| true);
+        app.assistant.end_chat();
+        for (enabled, open) in [(false, false), (false, true), (true, false)] {
+            app.assistant.enabled = enabled;
+            app.assistant.open = open;
+            app.poll_assistant();
+            assert!(app.assistant.chat.is_none(), "{enabled} {open}");
+            assert_eq!(app.assistant.chats, 0, "no channel either");
+        }
+        // No helper program is there, so the start is tried and fails.
+        app.assistant.opencode = Some("/no/such/program".into());
+        app.assistant.open = true;
+        app.poll_assistant();
+        assert_eq!(app.assistant.chats, 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn enter_sends_and_shift_enter_does_not() {
+        let (mut app, dir) = chatting("assistant-enter");
+        focus_message_box(&mut app);
         let (actions, _) = frame(&mut app, vec![egui::Event::Text("hi".into())]);
         app.apply_ui_actions(actions);
         assert_eq!(app.assistant.draft, "hi");

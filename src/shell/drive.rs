@@ -4,6 +4,8 @@
 //! `App`, egui frame and renderer against a hidden window, so a check never
 //! touches the desktop and several can run at once. Settings go to a scratch
 //! directory for the run, never the person's own.
+//! A script that opens the Assistant starts the person's own OpenCode, which
+//! keeps the chat with their others.
 //!
 //! A script is one step per line. `#` starts a comment.
 //!
