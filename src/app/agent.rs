@@ -29,6 +29,8 @@ const USER_ONLY: &str = "an agent can't make, open or switch catalogs, save pres
 const NO_SEARCH: &str = "search runs only in the desktop app downloaded from lightphotos.app, \
                          which can download its model";
 
+const SEARCH_OFF: &str = "search is off; the user can turn it on in Settings";
+
 const NO_SCORING: &str = "scoring runs only in the macOS app, which has Apple's Vision \
                           framework";
 
@@ -369,6 +371,14 @@ impl App {
         listing
     }
 
+    /// Why nothing can be searched or indexed, if so.
+    pub(super) fn no_search_reason(&self) -> Option<&'static str> {
+        if !crate::app::SEARCH_OFFERED {
+            return Some(NO_SEARCH);
+        }
+        (!self.search_on()).then_some(SEARCH_OFF)
+    }
+
     /// Why an agent can never run `cmd` here, whatever it names. The
     /// listing an agent gets leaves these commands out.
     fn agent_refusal(&self, cmd: &Command) -> Option<&'static str> {
@@ -382,7 +392,7 @@ impl App {
             #[cfg(target_arch = "wasm32")]
             Command::OpenFolder(_) => Some(BROWSER_PICKS),
             Command::Score(_) if !self.scoring_available() => Some(NO_SCORING),
-            Command::Index(_) if !crate::app::SEARCH_OFFERED => Some(NO_SEARCH),
+            Command::Index(_) => self.no_search_reason(),
             _ => None,
         }
     }

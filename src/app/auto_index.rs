@@ -205,7 +205,7 @@ impl Default for AutoIndex {
     }
 }
 
-fn save_flag(key: &str, on: bool) {
+pub(super) fn save_flag(key: &str, on: bool) {
     // A test must never write the developer's own settings.
     if cfg!(test) {
         return;
@@ -232,8 +232,9 @@ fn take_lock(dir: &Path) -> Option<std::fs::File> {
 }
 
 impl App {
-    /// Begin indexing the catalog, unless the user turned it off.
+    /// Begin asking about Search and indexing the catalog, as the user chose.
     pub(crate) fn start_auto_index(&mut self) {
+        self.load_search_choice();
         let is = |key: &str, want: &str| {
             crate::persist::prefs::load(key).is_some_and(|v| v.trim() == want)
         };
@@ -252,13 +253,31 @@ impl App {
         self.auto_index.failed = false;
         // Turning it on is a yes to being asked for the model again.
         self.set_auto_index_declined(false);
-        // Look again: folders may have changed while it was off.
-        self.auto_index.walked = None;
-        if !on {
-            self.auto_index.walk = None;
-            self.auto_index.folder_walk = None;
-        }
+        self.look_again_for_photos();
         self.request_redraw();
+    }
+
+    /// Drop the walks under way and start over, if indexing is on: folders
+    /// may have changed while it was off.
+    pub(super) fn look_again_for_photos(&mut self) {
+        self.auto_index.walked = None;
+        self.auto_index.walk = None;
+        self.auto_index.folder_walk = None;
+    }
+
+    fn auto_index_wanted(&self) -> bool {
+        self.search_on() && self.auto_index.on
+    }
+
+    /// Whether a question may come up unasked: the user has paused, in the
+    /// Grid, with no dialog or form open.
+    fn may_ask_unprompted(&self, at_rest: bool) -> bool {
+        at_rest
+            && self.auto_index.last_input.elapsed() >= QUIET
+            && self.mode == ViewMode::Grid
+            && self.input_blocker().is_none()
+            && !self.show_help
+            && !self.export_form_open()
     }
 
     pub(super) fn set_auto_index_declined(&mut self, declined: bool) {
@@ -326,6 +345,16 @@ impl App {
         if !self.auto_index.started {
             return;
         }
+        if self.search_choice_open() {
+            // With no folder yet there is nothing to search.
+            if !self.catalog.folders().is_empty() {
+                if self.may_ask_unprompted(at_rest) {
+                    self.ask_to_turn_search_on();
+                }
+                self.auto_index.wake_at = Some(Instant::now() + Duration::from_secs(1));
+            }
+            return;
+        }
         let before = self.auto_index_status();
         self.follow_catalog();
         self.land_walks();
@@ -334,7 +363,7 @@ impl App {
         let checked = self.auto_index_checks(now);
         let since_input = now.duration_since(self.auto_index.last_input);
         let pause = Conditions {
-            on: self.auto_index.on,
+            on: self.auto_index_wanted(),
             ours: checked.ours,
             model_ready: super::search::model_ready(),
             failed: self.auto_index.failed,
@@ -353,10 +382,9 @@ impl App {
         if pause == Some(Pause::NoModel)
             && left > 0
             && !self.auto_index.declined
-            && since_input >= QUIET
-            && at_rest
+            && self.may_ask_unprompted(at_rest)
         {
-            self.ask_for_auto_index();
+            self.ask_for_search_model();
         }
         if pause.is_none() {
             let open = self.playlist.as_ref().map(|pl| pl.dir().to_path_buf());
@@ -391,7 +419,7 @@ impl App {
 
     /// Start the walks a new catalog, folder list or open folder calls for.
     fn follow_catalog(&mut self) {
-        if !self.auto_index.on {
+        if !self.auto_index_wanted() {
             return;
         }
         let catalog_dir = self.catalog.at().path();
@@ -505,7 +533,7 @@ impl App {
                 return checked;
             }
         }
-        if self.auto_index.lock.is_none() && self.auto_index.on {
+        if self.auto_index.lock.is_none() && self.auto_index_wanted() {
             self.auto_index.lock = take_lock(self.catalog.at().path());
         }
         let checked = Checked {
@@ -609,6 +637,8 @@ mod tests {
 
     /// Catches indexing counted as a batch, which would keep one undo step
     /// open for as long as it ran.
+    // The App Store build has no search to turn on.
+    #[cfg(not(feature = "app-store"))]
     #[test]
     fn indexing_is_not_a_batch_and_finds_the_catalogs_folders() {
         let (mut app, dir, _) = folder_app("auto-walk", 3);
@@ -644,9 +674,37 @@ mod tests {
     fn a_no_to_the_download_is_remembered_whoever_asked() {
         let (mut app, _dir, _) = folder_app("auto-declined", 1);
         app.search_model_question_for_test("a dog");
-        app.answer_search_model(false);
+        app.answer_search_question(false);
         assert!(app.auto_index.declined);
         app.set_auto_index(true);
         assert!(!app.auto_index.declined, "turning it on asks again");
+    }
+
+    // The App Store build has no search to turn on.
+    #[cfg(not(feature = "app-store"))]
+    #[test]
+    fn search_is_asked_about_before_its_model_and_a_no_ends_it() {
+        use crate::app::search::SearchQuestion;
+        let (mut app, dir, _) = folder_app("auto-ask", 1);
+        app.catalog.add_folder(&dir);
+        app.auto_index.started = true;
+        app.forget_search_choice_for_test();
+        assert!(!app.search_on());
+        app.pump_auto_index(true);
+        assert_eq!(app.search_question(), None, "not while the user is busy");
+        app.auto_index.last_input = Instant::now() - QUIET;
+        app.pump_auto_index(true);
+        assert_eq!(app.search_question(), Some(SearchQuestion::TurnOn));
+        assert!(app.auto_index.walked.is_none(), "nothing looked at yet");
+        // A key meant for the photos neither answers nor rates behind it.
+        assert_eq!(
+            app.input_blocker(),
+            Some(crate::command::Blocker::SearchQuestion)
+        );
+        app.answer_search_question(false);
+        app.pump_auto_index(true);
+        assert_eq!(app.search_question(), None);
+        assert!(!app.search_on());
+        assert_eq!(app.auto_index_status().pause, Some(Pause::Off));
     }
 }

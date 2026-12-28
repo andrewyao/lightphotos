@@ -10,7 +10,7 @@
 use super::*;
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) use native::{model_ready, Search};
+pub(crate) use native::{model_ready, Search, SearchQuestion};
 
 /// Whether this build can search. The browser has no room for the model, and
 /// the App Store build has no network entitlement to download it with.
@@ -51,15 +51,39 @@ mod native {
         models_dir().is_some_and(|dir| ModelStore::new(dir).is_ready(&SIGLIP2))
     }
 
+    /// Set once the user has said whether they want Search.
+    const ENABLED_PREF: &str = "search";
+
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    enum Choice {
+        /// Also what a test or a drive run has, since no launch loads theirs.
+        #[default]
+        On,
+        Off,
+        NotAsked,
+    }
+
+    /// A question on screen. The model is asked about only once Search is on.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(crate) enum SearchQuestion {
+        TurnOn,
+        DownloadModel,
+    }
+
+    enum Asking {
+        TurnOn,
+        DownloadModel(Waiting),
+    }
+
     #[derive(Default)]
     pub(crate) struct Search {
+        choice: Choice,
         /// The open catalog's index and its directory, opened on first use.
         store: Option<(PathBuf, SearchStore, ConfigId)>,
         pool: Option<IndexPool>,
         job: Option<PhotoJob>,
         download: Option<Download>,
-        /// What waits on the person's answer to the download question.
-        asking: Option<Waiting>,
+        asking: Option<Asking>,
         query: Option<Query>,
         /// Holds the text model, so it lives only while a search is on.
         query_pool: Option<QueryPool>,
@@ -118,7 +142,7 @@ mod native {
         }
 
         pub(crate) fn index_paths(&mut self, paths: Vec<PathBuf>) {
-            if !OFFERED || paths.is_empty() {
+            if !self.search_on() || paths.is_empty() {
                 return;
             }
             let Some(models) = models_dir().map(ModelStore::new) else {
@@ -130,10 +154,10 @@ mod native {
             } else if models.is_ready(&SIGLIP2) {
                 self.queue_for_index(paths);
             } else {
-                self.search.asking = Some(Waiting {
+                self.search.asking = Some(Asking::DownloadModel(Waiting {
                     index: paths,
                     search: None,
-                });
+                }));
             }
             self.request_redraw();
         }
@@ -153,15 +177,62 @@ mod native {
             Ok(())
         }
 
-        /// Whether the download question is up.
-        pub(crate) fn search_model_asked(&self) -> bool {
-            self.search.asking.is_some()
+        /// Read the user's choice, as a launch does.
+        pub(in crate::app) fn load_search_choice(&mut self) {
+            let saved = crate::persist::prefs::load(ENABLED_PREF);
+            self.search.choice = match saved.as_deref().map(str::trim) {
+                Some("on") => Choice::On,
+                Some("off") => Choice::Off,
+                _ => Choice::NotAsked,
+            };
         }
 
-        pub(crate) fn answer_search_model(&mut self, download: bool) {
-            let Some(then) = self.search.asking.take() else {
-                return;
-            };
+        /// Whether the user has Search. Off, nothing of it shows but its
+        /// switch in Settings, and nothing is indexed.
+        pub(crate) fn search_on(&self) -> bool {
+            OFFERED && self.search.choice == Choice::On
+        }
+
+        pub(in crate::app) fn search_choice_open(&self) -> bool {
+            OFFERED && self.search.choice == Choice::NotAsked
+        }
+
+        /// Turn Search on or off. On, it asks for the model next if it is
+        /// missing. Off keeps the index and the model for next time.
+        pub(crate) fn set_search_on(&mut self, on: bool) {
+            self.search.choice = if on { Choice::On } else { Choice::Off };
+            super::auto_index::save_flag(ENABLED_PREF, on);
+            self.look_again_for_photos();
+            if on {
+                self.set_auto_index_declined(false);
+                if !model_ready() {
+                    self.ask_for_search_model();
+                }
+            } else {
+                self.search.asking = None;
+                self.cancel_indexing();
+                self.clear_search();
+            }
+            self.request_redraw();
+        }
+
+        pub(crate) fn search_question(&self) -> Option<SearchQuestion> {
+            self.search.asking.as_ref().map(|a| match a {
+                Asking::TurnOn => SearchQuestion::TurnOn,
+                Asking::DownloadModel(_) => SearchQuestion::DownloadModel,
+            })
+        }
+
+        pub(crate) fn answer_search_question(&mut self, yes: bool) {
+            match self.search.asking.take() {
+                Some(Asking::TurnOn) => self.set_search_on(yes),
+                Some(Asking::DownloadModel(then)) => self.answer_search_model(yes, then),
+                None => {}
+            }
+            self.request_redraw();
+        }
+
+        fn answer_search_model(&mut self, download: bool, then: Waiting) {
             // A no to a search is a no to being asked again unprompted.
             self.set_auto_index_declined(!download);
             if !download {
@@ -375,10 +446,16 @@ mod native {
 
         #[cfg(test)]
         pub(in crate::app) fn search_model_question_for_test(&mut self, text: &str) {
-            self.search.asking = Some(Waiting {
+            self.search.asking = Some(Asking::DownloadModel(Waiting {
                 index: Vec::new(),
                 search: Some(text.into()),
-            });
+            }));
+        }
+
+        #[cfg(test)]
+        #[cfg(not(feature = "app-store"))]
+        pub(in crate::app) fn forget_search_choice_for_test(&mut self) {
+            self.search.choice = Choice::NotAsked;
         }
 
         pub(in crate::app) fn index_worker_up(&self) -> bool {
@@ -397,13 +474,20 @@ mod native {
             true
         }
 
+        pub(in crate::app) fn ask_to_turn_search_on(&mut self) {
+            if self.search.asking.is_none() {
+                self.search.asking = Some(Asking::TurnOn);
+                self.request_redraw();
+            }
+        }
+
         /// Ask to download the model so the catalog can be indexed.
-        pub(in crate::app) fn ask_for_auto_index(&mut self) {
+        pub(in crate::app) fn ask_for_search_model(&mut self) {
             if self.search.download.is_none()
                 && self.search.asking.is_none()
                 && models_dir().is_some()
             {
-                self.search.asking = Some(Waiting::default());
+                self.search.asking = Some(Asking::DownloadModel(Waiting::default()));
                 self.request_redraw();
             }
         }
@@ -435,7 +519,7 @@ mod native {
         /// does not. Without the model, it asks to download it first.
         pub(crate) fn run_search(&mut self, text: &str) {
             let text = text.trim();
-            if !OFFERED || self.mode == ViewMode::Loupe || self.playlist.is_none() {
+            if !self.search_on() || self.mode == ViewMode::Loupe || self.playlist.is_none() {
                 return;
             }
             if text.is_empty() {
@@ -451,10 +535,10 @@ mod native {
             } else if models.is_ready(&SIGLIP2) {
                 self.submit_query(text.into(), models.dir(&SIGLIP2));
             } else {
-                self.search.asking = Some(Waiting {
+                self.search.asking = Some(Asking::DownloadModel(Waiting {
                     index: Vec::new(),
                     search: Some(text.into()),
-                });
+                }));
             }
             self.request_redraw();
         }
@@ -628,7 +712,7 @@ impl App {
         None
     }
 
-    pub(crate) fn search_model_asked(&self) -> bool {
+    pub(crate) fn search_on(&self) -> bool {
         false
     }
 

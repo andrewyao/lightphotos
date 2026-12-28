@@ -872,6 +872,8 @@ mod optics;
 mod presets;
 mod score;
 mod search;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use search::SearchQuestion;
 pub(crate) use search::OFFERED as SEARCH_OFFERED;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use search::{models_dir, override_models_dir};
@@ -1885,7 +1887,9 @@ impl App {
                 #[cfg(not(target_arch = "wasm32"))]
                 ui::UiAction::SetAutoIndex(on) => self.set_auto_index(on),
                 #[cfg(not(target_arch = "wasm32"))]
-                ui::UiAction::AnswerSearchModel(yes) => self.answer_search_model(yes),
+                ui::UiAction::AnswerSearchQuestion(yes) => self.answer_search_question(yes),
+                #[cfg(not(target_arch = "wasm32"))]
+                ui::UiAction::SetSearch(on) => self.set_search_on(on),
                 #[cfg(not(target_arch = "wasm32"))]
                 ui::UiAction::CancelIndexing => self.cancel_indexing(),
                 ui::UiAction::SetSort(sort) => self.set_sort(sort),

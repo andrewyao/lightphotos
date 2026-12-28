@@ -131,34 +131,46 @@ pub(crate) fn delete_group_tab_order() -> Vec<Role> {
         .collect()
 }
 
-/// Asks before the first Index for Search downloads the model, naming its
-/// size and that the photos stay on this computer.
+/// Asks whether to turn on Search, or to download the model it needs. The
+/// second comes only after a yes to the first.
 #[cfg(not(target_arch = "wasm32"))]
-pub(super) fn search_model_modal(ui: &egui::Ui, app: &App, out: &mut FrameOutput) {
-    if !app.search_model_asked() {
+pub(super) fn search_question_modal(ui: &egui::Ui, app: &App, out: &mut FrameOutput) {
+    use crate::app::SearchQuestion;
+    let Some(question) = app.search_question() else {
         return;
-    }
+    };
     let t = t();
-    let mb = crate::search::models::SIGLIP2.download_bytes() / 1_000_000;
-    let resp = form::dialog(ui.ctx(), "search_model", form::DIALOG_WIDTH, |ui| {
-        form::title(ui, t.search_model_title);
-        ui.label((t.search_model_body)(mb));
-        #[cfg(not(target_arch = "wasm32"))]
-        if app.auto_index_on() {
-            ui.label(t.search_model_auto);
+    let yes = match question {
+        SearchQuestion::TurnOn => t.turn_on,
+        SearchQuestion::DownloadModel => t.download,
+    };
+    let resp = form::dialog(ui.ctx(), "search_question", form::DIALOG_WIDTH, |ui| {
+        match question {
+            SearchQuestion::TurnOn => {
+                form::title(ui, t.search_ask_title);
+                ui.label(t.search_ask_body);
+                form::hint(ui, t.search_ask_later);
+            }
+            SearchQuestion::DownloadModel => {
+                let mb = crate::search::models::SIGLIP2.download_bytes() / 1_000_000;
+                form::title(ui, t.search_model_title);
+                ui.label((t.search_model_body)(mb));
+                if app.auto_index_on() {
+                    ui.label(t.search_model_auto);
+                }
+            }
         }
         let buttons = [
-            Button::new(t.cancel, Role::Cancel),
-            Button::new(t.download, Role::Primary),
+            Button::new(t.not_now, Role::Cancel),
+            Button::new(yes, Role::Primary),
         ];
-        match form::footer(ui, &buttons) {
-            Some(Role::Primary) => out.actions.push(UiAction::AnswerSearchModel(true)),
-            Some(_) => out.actions.push(UiAction::AnswerSearchModel(false)),
-            None => {}
+        if let Some(role) = form::footer(ui, &buttons) {
+            out.actions
+                .push(UiAction::AnswerSearchQuestion(role == Role::Primary));
         }
     });
     if resp.should_close() {
-        out.actions.push(UiAction::AnswerSearchModel(false));
+        out.actions.push(UiAction::AnswerSearchQuestion(false));
     }
 }
 
@@ -669,6 +681,16 @@ pub(super) fn settings_modal(ui: &egui::Ui, app: &App, out: &mut FrameOutput) {
                 #[cfg(not(target_arch = "wasm32"))]
                 if crate::app::SEARCH_OFFERED {
                     form.section(ui, t.settings_search, |ui| {
+                        form.row(ui, "", |ui| {
+                            let mut on = app.search_on();
+                            if ui.checkbox(&mut on, t.search_enable).changed() {
+                                out.actions.push(UiAction::SetSearch(on));
+                            }
+                            form::hint(ui, t.search_ask_body);
+                        });
+                        if !app.search_on() {
+                            return;
+                        }
                         form.row(ui, "", |ui| {
                             let mut on = app.auto_index_on();
                             if ui.checkbox(&mut on, t.auto_index).changed() {

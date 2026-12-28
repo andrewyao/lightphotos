@@ -1012,8 +1012,8 @@ candle, Metal on macOS, else CPU"]
     stale --> pool --> enc --> db
 ```
 
-The app also indexes all folders of the catalog with no command from the user
-(`app/auto_index.rs`).
+When the user turned Search on, the app also indexes all folders of the catalog
+with no command (`app/auto_index.rs`).
 
 ```mermaid
 flowchart LR

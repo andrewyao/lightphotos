@@ -182,7 +182,7 @@ fn photo_menu(ui: &mut egui::Ui, app: &App, cell: Option<usize>, out: &mut Frame
     }
     // The index is in the catalog, so a read-only folder can be indexed.
     #[cfg(not(target_arch = "wasm32"))]
-    if crate::app::SEARCH_OFFERED && ui.button(m.index_for_search).clicked() {
+    if app.search_on() && ui.button(m.index_for_search).clicked() {
         out.actions.push(UiAction::IndexSelection);
     }
     super::editable(ui, app, |ui| {

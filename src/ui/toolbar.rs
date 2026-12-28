@@ -828,7 +828,7 @@ fn all_photos_menu(ui: &mut egui::Ui, app: &App, out: &mut FrameOutput) {
     egui::Popup::menu(&button).show(|ui| {
         // The index is in the catalog, so a read-only folder can be indexed.
         #[cfg(not(target_arch = "wasm32"))]
-        if crate::app::SEARCH_OFFERED {
+        if app.search_on() {
             let index = ui
                 .add_enabled(any, egui::Button::new(t.index_all))
                 .on_hover_text(t.index_all_tip);

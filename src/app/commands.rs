@@ -9,8 +9,6 @@ use crate::command::{
 };
 use crate::sidecar::{ColorLabel, Flag};
 
-const NO_SEARCH: &str = "this build can't search: it can't download the search model";
-
 impl App {
     /// Runs `cmd` if [`check`](Self::check) allows it.
     pub(crate) fn run(&mut self, cmd: Command) -> Result<Outcome, CommandError> {
@@ -139,6 +137,8 @@ impl App {
             Blocker::PresetName
         } else if self.import_dialog_open() {
             Blocker::GeotagImport
+        } else if self.search_question_open() {
+            Blocker::SearchQuestion
         } else if self.show_settings {
             Blocker::Settings
         } else {
@@ -241,10 +241,8 @@ impl App {
                 done(0)
             }
             Command::Filter(p) => {
-                if matches!(p.search, Some(Some(_))) && !crate::app::SEARCH_OFFERED {
-                    return Err(CommandError::Failed {
-                        reason: NO_SEARCH.into(),
-                    });
+                if matches!(p.search, Some(Some(_))) {
+                    self.needs_search()?;
                 }
                 let searches = matches!(p.search, Some(Some(_)));
                 self.filter_grid(p);
@@ -413,11 +411,7 @@ impl App {
             }
             Command::Index(p) => {
                 let paths = self.resolve(&p.photos)?;
-                if !crate::app::SEARCH_OFFERED {
-                    return Err(CommandError::Failed {
-                        reason: NO_SEARCH.into(),
-                    });
-                }
+                self.needs_search()?;
                 self.index_photos_from_command(&p.photos, paths.clone())?;
                 self.search_model_here()?;
                 Ok(Outcome {
@@ -603,13 +597,22 @@ impl App {
         })
     }
 
+    fn needs_search(&self) -> Result<(), CommandError> {
+        match self.no_search_reason() {
+            Some(reason) => Err(CommandError::Failed {
+                reason: reason.into(),
+            }),
+            None => Ok(()),
+        }
+    }
+
     /// Sets each filter `p` names. A star filter the toolbar shows as
     /// "unrated" (= 0, <= 0) becomes its `= 0`, and `>= 0` shows every photo,
     /// so the toolbar can always show the filter that is on.
     /// An error while the download question is up: the search or indexing
     /// run just asked for waits on a person, and may never start.
     fn search_model_here(&self) -> Result<(), CommandError> {
-        if self.search_model_asked() {
+        if self.search_question_open() {
             return Err(CommandError::Failed {
                 reason: "the search model is not downloaded; it runs once a person says yes \
                          to the download question on screen"

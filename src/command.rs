@@ -983,6 +983,8 @@ pub enum Blocker {
     TouchUp,
     PresetName,
     GeotagImport,
+    /// Whether to turn on Search, or download its model.
+    SearchQuestion,
     Settings,
 }
 

@@ -246,6 +246,16 @@ impl App {
             return;
         }
 
+        // This can come up unasked, so a key meant for the photos must not
+        // answer yes: only Esc acts, as Not Now.
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.search_question_open() {
+            if code == KeyCode::Escape {
+                self.answer_search_question(false);
+            }
+            return;
+        }
+
         // While the export form is open, Enter runs it and Escape closes it.
         // Other keys still act, so the selection can change under the form.
         if self.export_form_open() {

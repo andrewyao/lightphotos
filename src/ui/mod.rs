@@ -175,12 +175,15 @@ pub enum UiAction {
     /// Index the photos the search shown could not look at.
     #[cfg(not(target_arch = "wasm32"))]
     IndexUnindexed,
+    /// Settings: have Search at all.
+    #[cfg(not(target_arch = "wasm32"))]
+    SetSearch(bool),
     /// Settings: index the whole catalog without being asked.
     #[cfg(not(target_arch = "wasm32"))]
     SetAutoIndex(bool),
-    /// The answer to the search model download question.
+    /// The answer to the question about Search on screen.
     #[cfg(not(target_arch = "wasm32"))]
-    AnswerSearchModel(bool),
+    AnswerSearchQuestion(bool),
     /// Stop indexing, or the model download.
     #[cfg(not(target_arch = "wasm32"))]
     CancelIndexing,
@@ -621,7 +624,7 @@ fn dialogs(ui: &mut egui::Ui, app: &App, out: &mut FrameOutput) {
     settings_modal(ui, app, out);
     copy_settings_modal(ui, app, out);
     #[cfg(not(target_arch = "wasm32"))]
-    modals::search_model_modal(ui, app, out);
+    modals::search_question_modal(ui, app, out);
 }
 
 /// The "LightPhotos" wordmark and the catalog picker at the left; help, Tour
@@ -874,7 +877,7 @@ fn folder_title_bar(ui: &mut egui::Ui, app: &App, out: &mut FrameOutput) {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     toolbar::slideshow_buttons(ui, app, out);
                     #[cfg(not(target_arch = "wasm32"))]
-                    if crate::app::SEARCH_OFFERED {
+                    if app.search_on() {
                         search::field(ui, app, out);
                         search::status(ui, app, out);
                     }
