@@ -954,13 +954,21 @@ impl BackgroundIndexing {
             let mut indexed = 0;
             while !flag.load(Ordering::Relaxed) {
                 for path in job.take(pool.capacity()) {
-                    pool.submit(crate::jobs::index::IndexRequest { path, key: 0 });
+                    pool.submit(crate::jobs::index::IndexRequest {
+                        path,
+                        key: 0,
+                        wants: crate::jobs::index::Wants {
+                            labels: crate::jobs::index::LABELS_OFFERED,
+                            vector: true,
+                        },
+                    });
                 }
                 for o in pool.poll() {
-                    if let Err(e) = &o.result {
+                    let error = o.result.errors().next();
+                    if let Some(e) = error {
                         eprintln!("[profile] index {}: {e}", o.path.display());
                     }
-                    job.finish(&o.path, o.result.is_ok());
+                    job.finish(&o.path, error.is_none());
                     indexed += 1;
                 }
                 std::thread::sleep(Duration::from_millis(2));

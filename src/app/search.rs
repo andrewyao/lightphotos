@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Search, and the "Index for Search" run that feeds it: the App side of
-//! `crate::jobs::index` and `crate::jobs::query`. Indexing asks once before
-//! downloading the model, queues the photos the catalog's index lacks, keeps
-//! the worker fed, and stores each vector as it lands. The index is the
-//! catalog's, so a run carries on across a folder change. A search narrows
+//! `crate::jobs::index` and `crate::jobs::query`. Indexing queues the photos
+//! the catalog's index lacks, keeps the worker fed, and stores what it finds
+//! as it lands. The index is the catalog's, so a run carries on across a
+//! folder change. Without the model a search is by word: file names, and on
+//! macOS the labels the system gives a photo. A search narrows
 //! and orders the Grid like its other filters, and ends with the folder.
 
 use super::*;
@@ -24,12 +25,13 @@ mod native {
     use std::sync::{Arc, OnceLock};
 
     use crate::jobs::index::{
-        photo_key, vector_config, IndexError, IndexOutcome, IndexPool, IndexRequest,
+        photo_key, Configs, IndexError, IndexOutcome, IndexPool, IndexRequest, Wants,
+        LABELS_OFFERED,
     };
     use crate::jobs::photo_job::PhotoJob;
     use crate::jobs::query::{QueryPool, QueryRequest};
     use crate::search::models::{ModelError, ModelStore, SIGLIP2};
-    use crate::search::store::{ConfigId, SearchStore};
+    use crate::search::store::{ConfigId, SearchStore, StoreError};
 
     static MODELS_DIR_OVERRIDE: OnceLock<PathBuf> = OnceLock::new();
 
@@ -78,8 +80,8 @@ mod native {
     #[derive(Default)]
     pub(crate) struct Search {
         choice: Choice,
-        /// The open catalog's index and its directory, opened on first use.
-        store: Option<(PathBuf, SearchStore, ConfigId)>,
+        /// The open catalog's index, opened on first use.
+        store: Option<Store>,
         pool: Option<IndexPool>,
         job: Option<PhotoJob>,
         download: Option<Download>,
@@ -92,12 +94,16 @@ mod native {
         last_query: u64,
     }
 
-    /// What to do once the model is here.
-    #[derive(Default)]
-    struct Waiting {
-        index: Vec<PathBuf>,
-        search: Option<String>,
+    struct Store {
+        dir: PathBuf,
+        /// Whether the model was here when `configs` was read.
+        model: bool,
+        index: SearchStore,
+        configs: Configs,
     }
+
+    /// The photos to index once the model is here.
+    type Waiting = Vec<PathBuf>;
 
     struct Query {
         id: u64,
@@ -120,6 +126,20 @@ mod native {
         cancel: Arc<AtomicBool>,
         thread: std::thread::JoinHandle<Result<(), ModelError>>,
         then: Waiting,
+    }
+
+    /// Note a photo that can't be read, unless its file changed or went away
+    /// while it was: that says nothing of the file as it is now.
+    fn put_failure(
+        index: &mut SearchStore,
+        o: &IndexOutcome,
+        config: ConfigId,
+        e: &IndexError,
+    ) -> Result<(), StoreError> {
+        if matches!(e, IndexError::Photo(_)) && photo_key(&o.path) == Some(o.key) {
+            return index.put_failure(&o.path, o.key, config);
+        }
+        Ok(())
     }
 
     impl App {
@@ -145,19 +165,16 @@ mod native {
             if !self.search_on() || paths.is_empty() {
                 return;
             }
-            let Some(models) = models_dir().map(ModelStore::new) else {
+            if models_dir().is_none() {
                 self.set_status(StatusKind::Error, crate::i18n::t().no_models_dir.into());
                 return;
-            };
+            }
             if let Some(download) = self.search.download.as_mut() {
-                download.then.index.extend(paths);
-            } else if models.is_ready(&SIGLIP2) {
+                download.then.extend(paths);
+            } else if LABELS_OFFERED || model_ready() {
                 self.queue_for_index(paths);
             } else {
-                self.search.asking = Some(Asking::DownloadModel(Waiting {
-                    index: paths,
-                    search: None,
-                }));
+                self.search.asking = Some(Asking::DownloadModel(paths));
             }
             self.request_redraw();
         }
@@ -233,7 +250,6 @@ mod native {
         }
 
         fn answer_search_model(&mut self, download: bool, then: Waiting) {
-            // A no to a search is a no to being asked again unprompted.
             self.set_auto_index_declined(!download);
             if !download {
                 return;
@@ -273,25 +289,37 @@ mod native {
             Some((d.done.load(Ordering::Relaxed), SIGLIP2.download_bytes()))
         }
 
-        /// Opens the catalog's index, or reopens it after a catalog switch.
-        fn search_store(&mut self) -> Result<(&mut SearchStore, ConfigId), String> {
+        pub(crate) fn has_search_model(&self) -> bool {
+            model_ready()
+        }
+
+        /// Opens the catalog's index, or reopens it after a catalog switch or
+        /// once the model is here.
+        fn search_store(&mut self) -> Result<&mut Store, String> {
             let dir = self.catalog.at().path().to_path_buf();
-            if self.search.store.as_ref().is_none_or(|(d, ..)| *d != dir) {
-                let store = SearchStore::open(&dir).map_err(|e| e.to_string())?;
-                let config = vector_config(&store).map_err(|e| e.to_string())?;
-                self.search.store = Some((dir, store, config));
-            }
-            match self.search.store.as_mut() {
-                Some((_, store, config)) => Ok((store, *config)),
-                None => Err("the search index did not open".into()),
-            }
+            let model = model_ready();
+            let open = self.search.store.take();
+            let store = match open.filter(|s| s.dir == dir && s.model == model) {
+                Some(store) => store,
+                None => {
+                    let index = SearchStore::open(&dir).map_err(|e| e.to_string())?;
+                    let configs = Configs::open(&index, model).map_err(|e| e.to_string())?;
+                    Store {
+                        dir,
+                        model,
+                        index,
+                        configs,
+                    }
+                }
+            };
+            Ok(self.search.store.insert(store))
         }
 
         fn queue_for_index(&mut self, paths: Vec<PathBuf>) {
             let t = crate::i18n::t();
-            let stale = match self.search_store().and_then(|(store, config)| {
-                store
-                    .stale(&paths, config, photo_key)
+            let stale = match self.search_store().and_then(|s| {
+                s.index
+                    .stale(&paths, &s.configs.all(), photo_key)
                     .map_err(|e| e.to_string())
             }) {
                 Ok(stale) => stale,
@@ -324,12 +352,10 @@ mod native {
                 if let Some(d) = self.search.download.take() {
                     match d.thread.join() {
                         Ok(Ok(())) => {
-                            if !d.then.index.is_empty() {
-                                self.queue_for_index(d.then.index);
+                            if !d.then.is_empty() {
+                                self.queue_for_index(d.then);
                             }
-                            if let Some(text) = d.then.search {
-                                self.run_search(&text);
-                            }
+                            self.repeat_search();
                         }
                         Ok(Err(ModelError::Cancelled)) => {}
                         Ok(Err(e)) => self.set_status(StatusKind::Error, e.to_string()),
@@ -352,14 +378,14 @@ mod native {
                     .search
                     .job
                     .as_mut()
-                    .is_some_and(|job| job.finish(&o.path, o.result.is_ok()));
-                let stored = if picked || self.auto_index_queued(&o.path) {
-                    self.store_outcome(&o)
-                } else {
-                    Ok(())
-                };
-                if let Err(e) = stored {
-                    eprintln!("[search] {}: {e}", o.path.display());
+                    .is_some_and(|job| job.finish(&o.path, o.result.errors().next().is_none()));
+                if picked || self.auto_index_queued(&o.path) {
+                    for e in o.result.errors() {
+                        eprintln!("[search] {}: {e}", o.path.display());
+                    }
+                    if let Err(e) = self.store_outcome(&o) {
+                        eprintln!("[search] {}: {e}", o.path.display());
+                    }
                 }
                 self.land_auto_index(&o);
             }
@@ -367,13 +393,12 @@ mod native {
             if self.search.job.is_some() {
                 self.start_index_pool();
             }
-            if let (Some(job), Some(pool)) = (self.search.job.as_mut(), self.search.pool.as_mut()) {
-                for path in job.take(pool.capacity()) {
-                    // A photo that can't be read fails on the worker, which
-                    // says why.
-                    let key = photo_key(&path).unwrap_or(0);
-                    pool.submit(IndexRequest { path, key });
-                }
+            let next = match (self.search.job.as_mut(), self.search.pool.as_ref()) {
+                (Some(job), Some(pool)) => job.take(pool.capacity()),
+                _ => Vec::new(),
+            };
+            for path in next {
+                self.submit_picked(path);
             }
 
             if self.search.job.as_ref().is_some_and(PhotoJob::is_finished) {
@@ -413,25 +438,22 @@ mod native {
         }
 
         fn store_outcome(&mut self, o: &IndexOutcome) -> Result<(), String> {
-            match &o.result {
-                Ok(vec) => {
-                    let (store, config) = self.search_store()?;
-                    store
-                        .put_vector(&o.path, o.key, config, vec)
-                        .map_err(|e| e.to_string())
+            let Store { index, configs, .. } = self.search_store()?;
+            if let (Some(result), Some(config)) = (&o.result.labels, configs.labels) {
+                match result {
+                    Ok(labels) => index.put_labels(&o.path, o.key, config, labels),
+                    Err(e) => put_failure(index, o, config, e),
                 }
-                Err(e) => {
-                    // Not when the file changed or went away while it was
-                    // read: that says nothing of the file as it is now.
-                    if matches!(e, IndexError::Photo(_)) && photo_key(&o.path) == Some(o.key) {
-                        let (store, config) = self.search_store()?;
-                        store
-                            .put_failure(&o.path, o.key, config)
-                            .map_err(|e| e.to_string())?;
-                    }
-                    Err(e.to_string())
-                }
+                .map_err(|e| e.to_string())?;
             }
+            if let (Some(result), Some(config)) = (&o.result.vector, configs.vector) {
+                match result {
+                    Ok(vec) => index.put_vector(&o.path, o.key, config, vec),
+                    Err(e) => put_failure(index, o, config, e),
+                }
+                .map_err(|e| e.to_string())?;
+            }
+            Ok(())
         }
 
         /// Whether the index worker takes another photo. Starts it if needed.
@@ -445,11 +467,8 @@ mod native {
         }
 
         #[cfg(test)]
-        pub(in crate::app) fn search_model_question_for_test(&mut self, text: &str) {
-            self.search.asking = Some(Asking::DownloadModel(Waiting {
-                index: Vec::new(),
-                search: Some(text.into()),
-            }));
+        pub(in crate::app) fn search_model_question_for_test(&mut self) {
+            self.search.asking = Some(Asking::DownloadModel(Vec::new()));
         }
 
         #[cfg(test)]
@@ -462,15 +481,43 @@ mod native {
             self.search.pool.is_some()
         }
 
-        /// Hand the worker one photo. False when it is gone.
+        /// Hand the worker one photo. False when it is gone, or lacks
+        /// nothing after all.
         pub(in crate::app) fn submit_for_index(&mut self, path: PathBuf) -> bool {
-            let Some(key) = photo_key(&path) else {
-                return false;
+            photo_key(&path).is_some_and(|key| self.submit_wanted(path, key))
+        }
+
+        /// Hand the worker a photo of the user's own run, which counts each
+        /// one's outcome.
+        fn submit_picked(&mut self, path: PathBuf) {
+            // A photo that can't be read fails on the worker, which says why.
+            let key = photo_key(&path).unwrap_or(0);
+            if !self.submit_wanted(path.clone(), key) {
+                if let Some(job) = self.search.job.as_mut() {
+                    job.finish(&path, true);
+                }
+            }
+        }
+
+        /// False when the photo is indexed already.
+        fn submit_wanted(&mut self, path: PathBuf, key: i64) -> bool {
+            let wants = self
+                .search_store()
+                .and_then(|s| s.configs.wants(&s.index, &path).map_err(|e| e.to_string()));
+            let wants = match wants {
+                Ok(wants) => wants,
+                Err(e) => {
+                    eprintln!("[search] {}: {e}", path.display());
+                    return false;
+                }
             };
             let Some(pool) = self.search.pool.as_mut() else {
                 return false;
             };
-            pool.submit(IndexRequest { path, key });
+            if wants == Wants::default() {
+                return false;
+            }
+            pool.submit(IndexRequest { path, key, wants });
             true
         }
 
@@ -481,13 +528,13 @@ mod native {
             }
         }
 
-        /// Ask to download the model so the catalog can be indexed.
-        pub(in crate::app) fn ask_for_search_model(&mut self) {
+        /// Ask to download the model.
+        pub(crate) fn ask_for_search_model(&mut self) {
             if self.search.download.is_none()
                 && self.search.asking.is_none()
                 && models_dir().is_some()
             {
-                self.search.asking = Some(Asking::DownloadModel(Waiting::default()));
+                self.search.asking = Some(Asking::DownloadModel(Vec::new()));
                 self.request_redraw();
             }
         }
@@ -516,7 +563,7 @@ mod native {
 
         /// Show the open folder's photos that match `text`, best first. Empty
         /// text clears the search. Does nothing in the Loupe, as `set_filter`
-        /// does not. Without the model, it asks to download it first.
+        /// does not.
         pub(crate) fn run_search(&mut self, text: &str) {
             let text = text.trim();
             if !self.search_on() || self.mode == ViewMode::Loupe || self.playlist.is_none() {
@@ -526,31 +573,22 @@ mod native {
                 self.clear_search();
                 return;
             }
-            let Some(models) = models_dir().map(ModelStore::new) else {
-                self.set_status(StatusKind::Error, crate::i18n::t().no_models_dir.into());
-                return;
-            };
-            if let Some(download) = self.search.download.as_mut() {
-                download.then.search = Some(text.into());
-            } else if models.is_ready(&SIGLIP2) {
-                self.submit_query(text.into(), models.dir(&SIGLIP2));
-            } else {
-                self.search.asking = Some(Asking::DownloadModel(Waiting {
-                    index: Vec::new(),
-                    search: Some(text.into()),
-                }));
-            }
+            self.submit_query(text.into());
             self.request_redraw();
         }
 
-        fn submit_query(&mut self, text: String, model_dir: PathBuf) {
+        fn submit_query(&mut self, text: String) {
             let Some(photos) = self.playlist.as_ref().map(|pl| pl.entries().to_vec()) else {
                 return;
             };
             if self.search.query_pool.is_none() {
-                self.search.query_pool = QueryPool::new(model_dir);
+                self.search.query_pool = QueryPool::new();
             }
             let catalog_dir = self.catalog.at().path().to_path_buf();
+            let model_dir = models_dir()
+                .map(ModelStore::new)
+                .filter(|m| m.is_ready(&SIGLIP2))
+                .map(|m| m.dir(&SIGLIP2));
             let Some(pool) = self.search.query_pool.as_mut() else {
                 self.set_status(StatusKind::Error, crate::i18n::t().search_failed.into());
                 return;
@@ -561,6 +599,7 @@ mod native {
                 id,
                 text: text.clone(),
                 catalog_dir,
+                model_dir,
                 photos,
             });
             self.search.query = Some(Query {
@@ -573,9 +612,8 @@ mod native {
 
         /// Search again for what is showing, now that more is indexed.
         pub(in crate::app) fn repeat_search(&mut self) {
-            let text = self.search.query.as_ref().map(|q| q.text.clone());
-            if let (Some(text), Some(models)) = (text, models_dir()) {
-                self.submit_query(text, ModelStore::new(models).dir(&SIGLIP2));
+            if let Some(text) = self.search.query.as_ref().map(|q| q.text.clone()) {
+                self.submit_query(text);
             }
         }
 
@@ -639,9 +677,6 @@ mod native {
         pub(crate) fn forget_search(&mut self) {
             self.search.query = None;
             self.search.query_pool = None;
-            if let Some(d) = self.search.download.as_mut() {
-                d.then.search = None;
-            }
         }
 
         /// Whether a search is out and the Grid waits for it.

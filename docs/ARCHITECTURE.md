@@ -771,7 +771,7 @@ The App Store build has no network access, so it leaves ComfyUI out
 
 Machine learning enters the app in three places. On native builds the search
 models run through candle (see Search). On macOS it is also Apple's Vision
-framework: four Vision requests run, all of them trained models that ship
+framework: five Vision requests run (one of them labels photos, see Search), all of them trained models that ship
 with macOS, and the OS decides whether each runs on the Neural Engine, the
 GPU, or the CPU. Off macOS, and in the browser, one small embedded model finds
 face boxes, described under "Face boxes off macOS" below. Nothing here is
@@ -985,31 +985,38 @@ already keeps handles for.
 
 ## Search (native only)
 
-Search finds photos by what is in them. Each indexed photo has a SigLIP2
-image vector. A query has a SigLIP2 text vector. The nearest image vectors
-are the results.
+Search finds photos in two ways.
+
+- **By word** (`search/keyword.rs`), with no download. The words are looked for
+  in the file name and, on macOS, in the labels that Vision gives the photo
+  (`search/labels.rs`).
+- **By meaning** (`search/vector.rs`), after the model download. Each photo has
+  a SigLIP2 image vector, a query has a text vector, and the nearest image
+  vectors are the results.
 
 ```mermaid
 flowchart TD
     user["User picks photos
 Index for Search (app/search.rs)"]
-    ask{"Model files ready?
-ModelStore::is_ready"}
+    ask{"macOS, or model files ready?"}
     consent["Dialog: download 1535 MB?"]
     dl["model-download thread
 size and SHA-256 checked
 write_atomic_with"]
     stale["SearchStore::stale
-no row for this file and model"]
+labels or vector missing"]
     pool["IndexPool: 1 worker
 low priority"]
+    lab["labels::classify
+macOS only, about 6 ms"]
     enc["ImageEncoder (search/vector.rs)
-candle, Metal on macOS, else CPU"]
+model ready only. candle, Metal on macOS, else CPU"]
     db[("<catalog>/search.sqlite")]
     user --> ask
     ask -- no --> consent --> dl --> stale
     ask -- yes --> stale
     stale --> pool --> enc --> db
+    pool --> lab --> db
 ```
 
 When the user turned Search on, the app also indexes all folders of the catalog
@@ -1033,6 +1040,9 @@ the open folder first"]
   work, and on battery (`shell/power.rs`).
 - It is not in `batch_running`, because a batch holds the open undo step and
   the `idle` of `--drive`. `auto_index_wake_at` wakes the frame loop.
+- `Configs` holds what this computer can work out now: labels on macOS, vectors
+  with the model. When the model arrives, the walk runs again, and a photo with
+  labels gets only its vector.
 - `search.lock` in the catalog directory lets one window index at a time.
 - A photo that cannot be read gets a `failure` row. The app tries it again
   only when its file changes.
@@ -1051,6 +1061,9 @@ flowchart TD
     q["Search field, or view.filter {search}
 App::run_search"]
     pool["QueryPool: 1 worker (jobs/query.rs)"]
+    word["keyword::Words
+file names, SearchStore::labels"]
+    mix["ranked: names, then meaning, then labels"]
     enc["QueryEncoder (search/vector.rs)"]
     vec["SearchStore::vectors
 this folder, files not changed since"]
@@ -1060,15 +1073,21 @@ best first, near the best, above a floor"]
 drops the answer of a replaced search"]
     grid["recompute_cells: filter and order"]
     q --> pool --> enc --> rank
-    pool --> vec --> rank --> land --> grid
+    pool --> vec --> rank --> mix --> land --> grid
+    pool --> word --> mix
 ```
 
+- Each word of the query must match the file name or a label. Without this rule
+  "two people" returns each photo with a person in it.
+- When a word with a digit finds a file name, only file names are shown.
+- Labels are English in all app languages. Folder names are not searched,
+  because all photos of the open folder share one.
 - `vector::MATCH_MARGIN` and `MATCH_FLOOR` set how many photos a search
   shows. Both come from measured queries. The comments give the numbers.
 - The query worker keeps the text model while a search is on. The App drops
   the worker when the search ends or the folder closes.
 - When an indexing run ends, the search on screen runs again.
-- The models download on first use, after the user agrees, to
+- The models download after the user agrees, to
   `<config dir>/models/<model id>/`. Each file has a pinned revision, size
   and SHA-256. A file that does not match is deleted.
 - An encoder reads only the tensors of its own tower, one at a time. It does
@@ -1101,13 +1120,15 @@ drops the answer of a replaced search"]
 | `decode/rawler/raw_preview.rs` | Two-tier RAW preview (`Fast`/`Quality`) used by the Loupe's wasm32 path | Linux, Windows, wasm32 |
 | `renderer/raw_render.rs` | Builds the GPU tonemap pipeline (`shaders/raw_shader.wgsl`) for `PixelFormat::LinearF16` images | all (fed by rawler's RAW develops off macOS, and on macOS with the Apple tone curve off) |
 | `search/models.rs` | Model files: pinned revision, size and SHA-256; the download | Linux, macOS, Windows |
+| `search/keyword.rs` | Matches a query's words with file names and labels | Linux, macOS, Windows |
+| `search/labels.rs` | The labels Vision gives a photo | macOS |
 | `search/vector.rs` | SigLIP2 image and query vectors through candle | Linux, macOS, Windows |
 | `search/store.rs` | The catalog's `search.sqlite` | Linux, macOS, Windows |
 | `jobs/index.rs` | The Index for Search worker | Linux, macOS, Windows |
 | `jobs/library.rs` | The walk that finds the catalog's photos with no index row | Linux, macOS, Windows |
 | `app/auto_index.rs` | Indexing the catalog while the user is not busy | Linux, macOS, Windows |
 | `shell/power.rs` | Whether the computer runs on its battery | Linux, macOS, Windows |
-| `jobs/query.rs` | The search worker: query vector, then ranking | Linux, macOS, Windows |
+| `jobs/query.rs` | The search worker: words, query vector, then ranking | Linux, macOS, Windows |
 | `jobs/thumbnail.rs` | Decode-at-size for both the Loupe's screen-fit preview and Grid thumbnails, plus the on-disk `.thumb.jpg` cache in `.lightphotos/` | macOS (ImageIO) + Linux/Windows (`kamadak-exif`/`rawler`); wasm32 keeps the same entry naming through `web/web_thumb_cache.rs` |
 | `decode/image_encode.rs` | JPEG write for export | macOS (ImageIO) / Linux/Windows (`mozjpeg-rs`) |
 | `apple_photos/kit.rs` | Every PhotoKit call | macOS, `apple-photos` feature |

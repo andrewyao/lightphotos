@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-//! "Index for Search" off the UI thread: one low-priority worker turns each
-//! photo into its SigLIP2 vector. The model loads on the worker's first photo
-//! and stays loaded while the pool lives, so the App drops the pool when a
-//! run ends to give the memory back.
+//! Indexing for search off the UI thread: one low-priority worker turns each
+//! photo into its labels, on macOS, and its SigLIP2 vector, once the model is
+//! here. The model loads on the first photo that wants a vector and stays
+//! loaded while the pool lives, so the App drops the pool when a run ends to
+//! give the memory back.
 //!
 //! One worker, not a quarter of the cores: the model runs on the GPU and
 //! keeps it busy on its own.
@@ -11,36 +12,72 @@
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use crate::search::keyword::Label;
 use crate::search::models::SIGLIP2;
 use crate::search::store::{ConfigId, SearchStore, StoreError};
 use crate::search::vector::{ImageEncoder, Rgba8, VectorError};
 use crate::worker_pool::WorkerPool;
 
+/// Whether this system can label photos, so that they are found by word with
+/// no model downloaded.
+pub const LABELS_OFFERED: bool = cfg!(target_os = "macos");
+
 /// The decode size. The model sees 256 px, and a preview twice that leaves
 /// room for its crop without decoding more than it needs.
 const DECODE_PX: u32 = 512;
+
+/// What to work out for a photo.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Wants {
+    pub labels: bool,
+    pub vector: bool,
+}
 
 pub struct IndexRequest {
     pub path: PathBuf,
     /// The file's fingerprint before it was read, so a photo changed while
     /// it was indexed is stored as stale.
     pub key: i64,
+    pub wants: Wants,
+}
+
+/// What came of a request: each part it asked for, and nothing for the rest.
+#[derive(Default)]
+pub struct Indexed {
+    pub labels: Option<Result<Vec<Label>, IndexError>>,
+    pub vector: Option<Result<Vec<f32>, IndexError>>,
+}
+
+impl Indexed {
+    fn failed(wants: Wants, e: &IndexError) -> Self {
+        Self {
+            labels: wants.labels.then(|| Err(e.clone())),
+            vector: wants.vector.then(|| Err(e.clone())),
+        }
+    }
+
+    pub fn errors(&self) -> impl Iterator<Item = &IndexError> {
+        let labels = self.labels.as_ref().and_then(|r| r.as_ref().err());
+        let vector = self.vector.as_ref().and_then(|r| r.as_ref().err());
+        labels.into_iter().chain(vector)
+    }
 }
 
 pub struct IndexOutcome {
     pub path: PathBuf,
     pub key: i64,
-    pub result: Result<Vec<f32>, IndexError>,
+    pub result: Indexed,
 }
 
-/// Why a photo has no vector.
-#[derive(Debug)]
+/// Why a photo has no labels or vector.
+#[derive(Clone, Debug)]
 pub enum IndexError {
     /// The file can't be read as it is. Trying again needs a changed file.
     Photo(String),
     /// The photo isn't at hand just now, such as one Apple Photos can't send.
     Later(String),
-    /// The model would not load or run, which says nothing of the photo.
+    /// The model, or macOS's own, would not load or run, which says nothing
+    /// of the photo.
     Model(String),
 }
 
@@ -52,7 +89,7 @@ impl std::fmt::Display for IndexError {
 }
 
 pub struct IndexPool {
-    pool: WorkerPool<IndexRequest, Result<Vec<f32>, IndexError>>,
+    pool: WorkerPool<IndexRequest, Indexed>,
     outstanding: usize,
 }
 
@@ -60,19 +97,26 @@ impl IndexPool {
     /// `None` when the worker could not start.
     pub fn new(model_dir: PathBuf) -> Option<Self> {
         let encoder: Mutex<Option<ImageEncoder>> = Mutex::new(None);
-        let embed = move |req: &IndexRequest| -> Result<Vec<f32>, IndexError> {
-            let mut slot = encoder
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if slot.is_none() {
-                *slot = Some(ImageEncoder::load(&model_dir).map_err(model)?);
-            }
-            let Some(encoder) = slot.as_ref() else {
-                return Err(IndexError::Model("the search model is not loaded".into()));
+        let run = move |req: &IndexRequest| -> Result<Indexed, String> {
+            let photo = match read_photo(&req.path) {
+                Ok(photo) => photo,
+                Err(e) => return Ok(Indexed::failed(req.wants, &e)),
             };
-            embed_photo(encoder, &req.path)
+            let photo = photo.view();
+            Ok(Indexed {
+                labels: req.wants.labels.then(|| label_photo(&photo)),
+                vector: req.wants.vector.then(|| {
+                    let mut slot = encoder
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    let encoder = match &mut *slot {
+                        Some(encoder) => encoder,
+                        None => slot.insert(ImageEncoder::load(&model_dir).map_err(model)?),
+                    };
+                    embed_photo(encoder, &photo)
+                }),
+            })
         };
-        let run = move |req: &IndexRequest| Ok(embed(req));
         let pool = WorkerPool::spawn("index", 1, crate::jobs::score::lower_priority, run, |_| {
             "indexing panicked".into()
         });
@@ -106,7 +150,8 @@ impl IndexPool {
             .map(|(req, result)| IndexOutcome {
                 path: req.path,
                 key: req.key,
-                result: result.unwrap_or_else(|e| Err(IndexError::Model(e))),
+                result: result
+                    .unwrap_or_else(|e| Indexed::failed(req.wants, &IndexError::Model(e))),
             })
             .collect();
         self.outstanding = self.outstanding.saturating_sub(out.len());
@@ -114,9 +159,53 @@ impl IndexPool {
     }
 }
 
-/// The config the image vectors are stored under.
-pub fn vector_config(store: &SearchStore) -> Result<ConfigId, StoreError> {
-    store.config("vector", SIGLIP2.repo, SIGLIP2.revision)
+/// The configs this computer fills the index under: what it can work out for
+/// a photo now.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Configs {
+    pub labels: Option<ConfigId>,
+    pub vector: Option<ConfigId>,
+}
+
+impl Configs {
+    /// `model` is whether the search model is downloaded.
+    pub fn open(store: &SearchStore, model: bool) -> Result<Self, StoreError> {
+        let vector = model.then(|| store.config("vector", SIGLIP2.repo, SIGLIP2.revision));
+        Ok(Self {
+            labels: labels_config(store)?,
+            vector: vector.transpose()?,
+        })
+    }
+
+    pub fn all(&self) -> Vec<ConfigId> {
+        self.labels.into_iter().chain(self.vector).collect()
+    }
+
+    /// What `photo` lacks as its file is now.
+    pub fn wants(&self, store: &SearchStore, photo: &Path) -> Result<Wants, StoreError> {
+        let photo = [photo.to_path_buf()];
+        let lacks = |config: Option<ConfigId>| match config {
+            Some(config) => Ok(!store.stale(&photo, &[config], photo_key)?.is_empty()),
+            None => Ok::<_, StoreError>(false),
+        };
+        Ok(Wants {
+            labels: lacks(self.labels)?,
+            vector: lacks(self.vector)?,
+        })
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn labels_config(store: &SearchStore) -> Result<Option<ConfigId>, StoreError> {
+    use crate::search::labels::{revision, MODEL};
+    // The size counts: a smaller picture gets other labels.
+    let params = format!("revision {}, {DECODE_PX} px", revision());
+    store.config("labels", MODEL, &params).map(Some)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn labels_config(_: &SearchStore) -> Result<Option<ConfigId>, StoreError> {
+    Ok(None)
 }
 
 /// The fingerprint the index keeps for `photo`. An Apple Photos stub and its
@@ -125,9 +214,25 @@ pub fn photo_key(photo: &Path) -> Option<i64> {
     crate::search::store::file_key(photo, |len| crate::apple_photos::cache_len(photo, len))
 }
 
+struct Photo {
+    width: u32,
+    height: u32,
+    pixels: Vec<u8>,
+}
+
+impl Photo {
+    fn view(&self) -> Rgba8<'_> {
+        Rgba8 {
+            width: self.width,
+            height: self.height,
+            pixels: &self.pixels,
+        }
+    }
+}
+
 /// The photo as it came off the card, not as edited: an edit changes how a
 /// photo looks, not what is in it.
-fn embed_photo(encoder: &ImageEncoder, path: &Path) -> Result<Vec<f32>, IndexError> {
+fn read_photo(path: &Path) -> Result<Photo, IndexError> {
     // A photo that makes the decoder panic will do so again, while a panic in
     // the model says nothing of the photo.
     let decoded = std::panic::catch_unwind(|| preview(path))
@@ -139,17 +244,31 @@ fn embed_photo(encoder: &ImageEncoder, path: &Path) -> Result<Vec<f32>, IndexErr
             IndexError::Photo(e)
         }
     })?;
-    let pixels = crate::develop::image_ops::to_srgb8(&img);
-    encoder
-        .embed(&Rgba8 {
-            width: img.width,
-            height: img.height,
-            pixels: &pixels,
-        })
-        .map_err(|e| match e {
-            VectorError::BadImage | VectorError::BadOutput => IndexError::Photo(e.to_string()),
-            _ => model(e),
-        })
+    if img.width == 0 || img.height == 0 {
+        return Err(IndexError::Photo("the photo is empty".into()));
+    }
+    Ok(Photo {
+        width: img.width,
+        height: img.height,
+        pixels: crate::develop::image_ops::to_srgb8(&img).into(),
+    })
+}
+
+fn embed_photo(encoder: &ImageEncoder, photo: &Rgba8) -> Result<Vec<f32>, IndexError> {
+    encoder.embed(photo).map_err(|e| match e {
+        VectorError::BadImage | VectorError::BadOutput => IndexError::Photo(e.to_string()),
+        _ => model(e),
+    })
+}
+
+#[cfg(target_os = "macos")]
+fn label_photo(photo: &Rgba8) -> Result<Vec<Label>, IndexError> {
+    crate::search::labels::classify(photo).map_err(IndexError::Model)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn label_photo(_: &Rgba8) -> Result<Vec<Label>, IndexError> {
+    Err(IndexError::Model("only macOS labels photos".into()))
 }
 
 fn model(e: VectorError) -> IndexError {

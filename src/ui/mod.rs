@@ -175,6 +175,9 @@ pub enum UiAction {
     /// Index the photos the search shown could not look at.
     #[cfg(not(target_arch = "wasm32"))]
     IndexUnindexed,
+    /// Ask to download the search model.
+    #[cfg(not(target_arch = "wasm32"))]
+    GetSearchModel,
     /// Settings: have Search at all.
     #[cfg(not(target_arch = "wasm32"))]
     SetSearch(bool),

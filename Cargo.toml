@@ -180,14 +180,15 @@ getrandom = "0.3"
 # HMAC-SHA256 for the `--control` sign-in (`control_auth.rs`). ureq's TLS
 # already builds it, so it adds no crate.
 ring = "0.17"
-# Semantic search (`search/`): the catalog's index with FTS5 keyword search,
-# and the models that fill it. candle is pure Rust and adds about 1.8 MB; ONNX
+# Search (`search/`): the catalog's index, and the models that fill it. candle is pure Rust and adds about 1.8 MB; ONNX
 # Runtime would add a 45 MB library. tokenizers takes the features candle-core
 # already builds it with, so the tree holds one copy.
 rusqlite = { version = "0.44", features = ["bundled"] }
 candle-core = "0.11"
 candle-nn = "0.11"
 candle-transformers = "0.11"
+# Folds accents for the word search. tokenizers already builds it.
+unicode-normalization-alignments = "0.1.12"
 tokenizers = { version = "0.22", default-features = false, features = ["onig"] }
 
 # Only so `scoring/seetaface.rs` can be tested on a Mac. A dev-dependency is
@@ -234,6 +235,7 @@ objc2-vision = { version = "0.3.2", default-features = false, features = [
     "VNGenerateForegroundInstanceMaskRequest",
     # macOS 15 and later; `scoring/judge.rs` checks for the class before using it.
     "VNCalculateImageAestheticsScoresRequest",
+    "VNClassifyImageRequest",
     "VNStatefulRequest",
     "objc2-core-video",
     "VNObservation",

@@ -189,8 +189,9 @@ pub struct FilterParams {
     /// The labels shown; an empty list clears the label filter.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub labels: Option<Vec<ColorLabel>>,
-    /// Shows only photos of what this describes, best match first. `null`
-    /// ends the search.
+    /// Shows only photos this finds, best match first: by file name, by a
+    /// word for what is in them, or once the search model is downloaded by a
+    /// description. `null` ends the search.
     #[serde(
         default,
         deserialize_with = "present",
@@ -1232,8 +1233,8 @@ impl Command {
                 false,
             ),
             Index(_) => (
-                "Index each photo for search, as Index for Search does. The first run \
-                 asks to download the search model.",
+                "Index each photo for search, as Index for Search does. Off macOS \
+                 the first run asks to download the search model.",
                 false,
             ),
             Develop(_) => (

@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError};
 use std::sync::Arc;
 
-use crate::jobs::index::{photo_key, vector_config};
+use crate::jobs::index::{photo_key, Configs};
 use crate::navigation::{list_subdirs, Playlist};
 use crate::search::store::{ConfigId, SearchStore};
 
@@ -59,7 +59,9 @@ impl Drop for Walk {
 }
 
 impl Walk {
-    pub fn start(catalog_dir: PathBuf, scope: Scope) -> std::io::Result<Walk> {
+    /// `model` is whether the search model is downloaded, and so whether a
+    /// photo without a vector counts as one to index.
+    pub fn start(catalog_dir: PathBuf, scope: Scope, model: bool) -> std::io::Result<Walk> {
         let (tx, events) = std::sync::mpsc::channel();
         let cancel = Arc::new(AtomicBool::new(false));
         let stop = Arc::clone(&cancel);
@@ -67,7 +69,7 @@ impl Walk {
             .name("library-walk".into())
             .spawn(move || {
                 crate::jobs::score::lower_priority();
-                let result = walk(&catalog_dir, scope, &tx, &stop);
+                let result = walk(&catalog_dir, scope, model, &tx, &stop);
                 let _ = tx.send(Event::Done(result));
             })?;
         Ok(Walk { events, cancel })
@@ -85,7 +87,7 @@ impl Walk {
 
 struct Walker<'a> {
     store: SearchStore,
-    config: ConfigId,
+    configs: Vec<ConfigId>,
     /// Whether Apple Photos can send a photo that isn't here.
     can_fetch: bool,
     events: &'a Sender<Event>,
@@ -97,14 +99,17 @@ struct Walker<'a> {
 fn walk(
     catalog_dir: &Path,
     scope: Scope,
+    model: bool,
     events: &Sender<Event>,
     cancel: &AtomicBool,
 ) -> Result<(), String> {
     let store = SearchStore::open(catalog_dir).map_err(|e| e.to_string())?;
-    let config = vector_config(&store).map_err(|e| e.to_string())?;
+    let configs = Configs::open(&store, model)
+        .map_err(|e| e.to_string())?
+        .all();
     let mut walker = Walker {
         store,
-        config,
+        configs,
         can_fetch: crate::apple_photos::can_fetch(),
         events,
         cancel,
@@ -193,7 +198,7 @@ impl Walker<'_> {
         self.store.prune(&dir, &photos).map_err(|e| e.to_string())?;
         let untried = self
             .store
-            .untried(&photos, self.config, photo_key)
+            .untried(&photos, &self.configs, photo_key)
             .map_err(|e| e.to_string())?;
         let (away, todo): (Vec<_>, Vec<_>) = untried
             .into_iter()
@@ -259,7 +264,7 @@ mod tests {
 
     fn run(catalog: &Path, scope: Scope) -> Vec<Found> {
         let (tx, rx) = std::sync::mpsc::channel();
-        walk(catalog, scope, &tx, &AtomicBool::new(false)).unwrap();
+        walk(catalog, scope, true, &tx, &AtomicBool::new(false)).unwrap();
         drop(tx);
         rx.iter()
             .filter_map(|e| match e {
@@ -303,7 +308,7 @@ mod tests {
         let (here, drive) = (base.join("here"), base.join("drive"));
         let (gone, away) = (photo(&here, "gone.jpg"), photo(&drive, "a.jpg"));
         let mut store = SearchStore::open(&catalog).unwrap();
-        let config = vector_config(&store).unwrap();
+        let config = Configs::open(&store, true).unwrap().vector.unwrap();
         for p in [&gone, &away] {
             store.put_vector(p, 1, config, &[1.0]).unwrap();
         }
@@ -321,10 +326,17 @@ mod tests {
         let catalog = temp_folder("walk-indexed-catalog");
         let (a, b) = (photo(&root, "a.jpg"), photo(&root, "b.jpg"));
         let mut store = SearchStore::open(&catalog).unwrap();
-        let config = vector_config(&store).unwrap();
-        store
-            .put_vector(&a, photo_key(&a).unwrap(), config, &[1.0])
-            .unwrap();
+        let config = Configs::open(&store, true).unwrap().vector.unwrap();
+        let key = photo_key(&a).unwrap();
+        store.put_vector(&a, key, config, &[1.0]).unwrap();
+        if let Some(labels) = Configs::open(&store, true).unwrap().labels {
+            assert_eq!(
+                todo(&run(&catalog, Scope::Folder(root.clone()))).len(),
+                2,
+                "one photo still lacks its labels"
+            );
+            store.put_labels(&a, key, labels, &[]).unwrap();
+        }
         let found = run(&catalog, Scope::Roots(vec![root]));
         assert_eq!(found[0].photos, 2);
         assert_eq!(todo(&found), [b]);

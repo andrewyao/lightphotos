@@ -13,7 +13,7 @@ use super::*;
 
 use std::time::Duration;
 
-use crate::jobs::index::{IndexError, IndexOutcome};
+use crate::jobs::index::{IndexError, IndexOutcome, LABELS_OFFERED};
 use crate::jobs::library::{Event, Found, Scope, Walk};
 
 /// How long the user must leave the app alone.
@@ -40,6 +40,7 @@ const LOCK_FILE: &str = "search.lock";
 pub(crate) enum Pause {
     Off,
     OtherWindow,
+    /// Without the model there is nothing to work out on this system.
     NoModel,
     /// The model would not run, or the index would not open.
     Failed,
@@ -51,7 +52,8 @@ pub(crate) enum Pause {
 struct Conditions {
     on: bool,
     ours: bool,
-    model_ready: bool,
+    /// Whether anything can be worked out without the model, or it is here.
+    able: bool,
     failed: bool,
     on_battery: bool,
     app_at_rest: bool,
@@ -65,7 +67,7 @@ impl Conditions {
         [
             (!self.on, Pause::Off),
             (!self.ours, Pause::OtherWindow),
-            (!self.model_ready, Pause::NoModel),
+            (!self.able, Pause::NoModel),
             (self.failed, Pause::Failed),
             (self.on_battery, Pause::Battery),
             (
@@ -149,8 +151,9 @@ pub(crate) struct AutoIndex {
     started: bool,
     on: bool,
     declined: bool,
-    /// The catalog and roots the last whole walk was for.
-    walked: Option<(PathBuf, Vec<PathBuf>)>,
+    /// The catalog and roots the last whole walk was for, and whether the
+    /// model was here, since without it a photo lacks less.
+    walked: Option<(PathBuf, Vec<PathBuf>, bool)>,
     walked_at: Instant,
     /// The whole walk under way, and the folders it has seen.
     walk: Option<(Walk, HashSet<PathBuf>)>,
@@ -356,7 +359,8 @@ impl App {
             return;
         }
         let before = self.auto_index_status();
-        self.follow_catalog();
+        let model = super::search::model_ready();
+        self.follow_catalog(model);
         self.land_walks();
 
         let now = Instant::now();
@@ -365,7 +369,7 @@ impl App {
         let pause = Conditions {
             on: self.auto_index_wanted(),
             ours: checked.ours,
-            model_ready: super::search::model_ready(),
+            able: model || LABELS_OFFERED,
             failed: self.auto_index.failed,
             on_battery: checked.on_battery,
             app_at_rest: at_rest && !self.batch_running() && !self.slideshow_playing(),
@@ -379,8 +383,13 @@ impl App {
         };
 
         let left = self.auto_index.backlog.len;
-        if pause == Some(Pause::NoModel)
-            && left > 0
+        if !model
+            && self.auto_index_wanted()
+            && self
+                .auto_index
+                .counts
+                .values()
+                .any(|(photos, _)| *photos > 0)
             && !self.auto_index.declined
             && self.may_ask_unprompted(at_rest)
         {
@@ -418,18 +427,20 @@ impl App {
     }
 
     /// Start the walks a new catalog, folder list or open folder calls for.
-    fn follow_catalog(&mut self) {
+    fn follow_catalog(&mut self, model: bool) {
         if !self.auto_index_wanted() {
             return;
         }
         let catalog_dir = self.catalog.at().path();
         let roots = self.catalog.folders();
         let same_catalog = match &self.auto_index.walked {
-            Some((dir, walked)) if dir == catalog_dir && walked == roots => {
-                self.follow_open_folder();
+            Some((dir, walked, with))
+                if dir == catalog_dir && walked == roots && *with == model =>
+            {
+                self.follow_open_folder(model);
                 return;
             }
-            Some((dir, _)) => dir == catalog_dir,
+            Some((dir, ..)) => dir == catalog_dir,
             None => true,
         };
         let (catalog_dir, roots) = (catalog_dir.to_path_buf(), roots.to_vec());
@@ -451,13 +462,14 @@ impl App {
         auto.walk = if roots.is_empty() {
             None
         } else {
-            start(catalog_dir.clone(), Scope::Roots(roots.clone())).map(|w| (w, HashSet::new()))
+            start(catalog_dir.clone(), Scope::Roots(roots.clone()), model)
+                .map(|w| (w, HashSet::new()))
         };
-        auto.walked = Some((catalog_dir, roots));
-        self.follow_open_folder();
+        auto.walked = Some((catalog_dir, roots, model));
+        self.follow_open_folder(model);
     }
 
-    fn follow_open_folder(&mut self) {
+    fn follow_open_folder(&mut self, model: bool) {
         let open = self.playlist.as_ref().map(Playlist::dir);
         if open == self.auto_index.folder.as_deref() {
             return;
@@ -466,7 +478,13 @@ impl App {
         self.auto_index.folder_walk = open
             .clone()
             .filter(|dir| self.catalog.contains(dir))
-            .and_then(|dir| start(self.catalog.at().path().to_path_buf(), Scope::Folder(dir)));
+            .and_then(|dir| {
+                start(
+                    self.catalog.at().path().to_path_buf(),
+                    Scope::Folder(dir),
+                    model,
+                )
+            });
         self.auto_index.folder = open;
     }
 
@@ -549,13 +567,12 @@ impl App {
         if !self.auto_index.in_flight.remove(&outcome.path) {
             return;
         }
-        match &outcome.result {
-            Err(IndexError::Model(e)) => {
-                eprintln!("[search] {e}");
-                self.auto_index.model_errors += 1;
-                self.auto_index.failed |= self.auto_index.model_errors >= MAX_MODEL_ERRORS;
-            }
-            _ => self.auto_index.model_errors = 0,
+        let model_error = |e: &IndexError| matches!(e, IndexError::Model(_));
+        if outcome.result.errors().any(model_error) {
+            self.auto_index.model_errors += 1;
+            self.auto_index.failed |= self.auto_index.model_errors >= MAX_MODEL_ERRORS;
+        } else {
+            self.auto_index.model_errors = 0;
         }
         // A search on screen can now look at the rest of its folder.
         let auto = &self.auto_index;
@@ -570,8 +587,8 @@ impl App {
     }
 }
 
-fn start(catalog_dir: PathBuf, scope: Scope) -> Option<Walk> {
-    Walk::start(catalog_dir, scope)
+fn start(catalog_dir: PathBuf, scope: Scope, model: bool) -> Option<Walk> {
+    Walk::start(catalog_dir, scope, model)
         .inspect_err(|e| eprintln!("[search] could not look for photos: {e}"))
         .ok()
 }
@@ -585,7 +602,7 @@ mod tests {
         Conditions {
             on: true,
             ours: true,
-            model_ready: true,
+            able: true,
             failed: false,
             on_battery: false,
             app_at_rest: true,
@@ -603,7 +620,7 @@ mod tests {
         };
         assert_eq!(with(|c| c.on = false), Some(Pause::Off));
         assert_eq!(with(|c| c.ours = false), Some(Pause::OtherWindow));
-        assert_eq!(with(|c| c.model_ready = false), Some(Pause::NoModel));
+        assert_eq!(with(|c| c.able = false), Some(Pause::NoModel));
         assert_eq!(with(|c| c.failed = true), Some(Pause::Failed));
         assert_eq!(with(|c| c.on_battery = true), Some(Pause::Battery));
         assert_eq!(with(|c| c.app_at_rest = false), Some(Pause::Working));
@@ -673,7 +690,7 @@ mod tests {
     #[test]
     fn a_no_to_the_download_is_remembered_whoever_asked() {
         let (mut app, _dir, _) = folder_app("auto-declined", 1);
-        app.search_model_question_for_test("a dog");
+        app.search_model_question_for_test();
         app.answer_search_question(false);
         assert!(app.auto_index.declined);
         app.set_auto_index(true);

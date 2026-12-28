@@ -1027,7 +1027,11 @@ pub struct Strings {
     pub auto_index_waits: &'static str,
     pub auto_index_battery: &'static str,
     pub auto_index_other_window: &'static str,
-    pub auto_index_no_model: &'static str,
+    /// What Search finds with no model, where the system labels no photos.
+    pub search_names_only: &'static str,
+    /// The same, where it does.
+    pub search_words_only: &'static str,
+    pub get_search_model: &'static str,
     pub auto_index_failed: &'static str,
     pub auto_index_away: fn(usize) -> String,
     pub index_all: &'static str,

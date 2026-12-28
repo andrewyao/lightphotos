@@ -244,15 +244,10 @@ impl App {
                 if matches!(p.search, Some(Some(_))) {
                     self.needs_search()?;
                 }
-                let searches = matches!(p.search, Some(Some(_)));
                 self.filter_grid(p);
-                if searches {
-                    self.search_model_here()?;
-                }
                 Ok(Outcome {
                     photos: self.visible_len(),
-                    pending: self.searching()
-                        || (searches && self.search_model_progress().is_some()),
+                    pending: self.searching(),
                 })
             }
             Command::Sort(p) => {
@@ -606,11 +601,8 @@ impl App {
         }
     }
 
-    /// Sets each filter `p` names. A star filter the toolbar shows as
-    /// "unrated" (= 0, <= 0) becomes its `= 0`, and `>= 0` shows every photo,
-    /// so the toolbar can always show the filter that is on.
-    /// An error while the download question is up: the search or indexing
-    /// run just asked for waits on a person, and may never start.
+    /// An error while the download question is up: the indexing run just
+    /// asked for waits on a person, and may never start.
     fn search_model_here(&self) -> Result<(), CommandError> {
         if self.search_question_open() {
             return Err(CommandError::Failed {
@@ -622,6 +614,9 @@ impl App {
         Ok(())
     }
 
+    /// Sets each filter `p` names. A star filter the toolbar shows as
+    /// "unrated" (= 0, <= 0) becomes its `= 0`, and `>= 0` shows every photo,
+    /// so the toolbar can always show the filter that is on.
     fn filter_grid(&mut self, p: FilterParams) {
         if let Some(rating) = p.rating {
             let filter = rating.and_then(|r| {

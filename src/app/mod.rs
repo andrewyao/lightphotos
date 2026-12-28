@@ -1889,6 +1889,8 @@ impl App {
                 #[cfg(not(target_arch = "wasm32"))]
                 ui::UiAction::AnswerSearchQuestion(yes) => self.answer_search_question(yes),
                 #[cfg(not(target_arch = "wasm32"))]
+                ui::UiAction::GetSearchModel => self.ask_for_search_model(),
+                #[cfg(not(target_arch = "wasm32"))]
                 ui::UiAction::SetSearch(on) => self.set_search_on(on),
                 #[cfg(not(target_arch = "wasm32"))]
                 ui::UiAction::CancelIndexing => self.cancel_indexing(),

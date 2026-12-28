@@ -44,7 +44,7 @@ pub(super) fn field(ui: &mut egui::Ui, app: &App, out: &mut FrameOutput) {
                 .char_limit(crate::command::MAX_SEARCH_CHARS)
                 .desired_width(width),
         )
-        .on_hover_text(t.search_photos_tip);
+        .on_hover_text(without_model(app).unwrap_or(t.search_photos_tip));
     if resp.lost_focus() {
         let (enter, esc) = ui.input(|i| {
             (
@@ -67,7 +67,8 @@ pub(super) fn field(ui: &mut egui::Ui, app: &App, out: &mut FrameOutput) {
 }
 
 /// The model download, the indexing run or the search under way, or how many
-/// of the folder's photos the search shown could not look at.
+/// of the folder's photos the search shown could not look at. A search with no
+/// model has a button to get it.
 pub(super) fn status(ui: &mut egui::Ui, app: &App, out: &mut FrameOutput) {
     let t = t();
     let running = match app.search_model_progress() {
@@ -87,7 +88,34 @@ pub(super) fn status(ui: &mut egui::Ui, app: &App, out: &mut FrameOutput) {
     } else if app.searching() {
         weak(ui, t.searching.into());
     } else {
+        if app.search_text().is_some() {
+            get_model(ui, app, out);
+        }
         unindexed(ui, app, out);
+    }
+}
+
+/// What Search finds while its model is not downloaded. `None` once it is.
+pub(super) fn without_model(app: &App) -> Option<&'static str> {
+    let t = t();
+    (!app.has_search_model()).then_some(if crate::jobs::index::LABELS_OFFERED {
+        t.search_words_only
+    } else {
+        t.search_names_only
+    })
+}
+
+/// A button that asks to download the model, while it is missing. The hover
+/// text says what Search finds without it.
+pub(super) fn get_model(ui: &mut egui::Ui, app: &App, out: &mut FrameOutput) {
+    if app.search_model_progress().is_some() {
+        return;
+    }
+    if let Some(why) = without_model(app) {
+        let button = ui.small_button(t().get_search_model);
+        if button.on_hover_text(why).clicked() {
+            out.actions.push(UiAction::GetSearchModel);
+        }
     }
 }
 

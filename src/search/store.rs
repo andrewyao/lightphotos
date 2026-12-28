@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! The catalog's search index, `search.sqlite` in the catalog directory. It
-//! holds one vector per photo per model, keyed by the photo's path and a
+//! holds one vector and one set of labels per photo per model, keyed by the photo's path and a
 //! fingerprint of its file, so a photo edited outside the app is indexed
 //! again.
+//!
+//! A photo's labels are one row, so a photo with none is told from one not
+//! looked at yet.
 //!
 //! Every model, prompt or setting that produced a row has a row of its own in
 //! `config`, which never changes. A new model is a new config, and a photo
@@ -17,12 +20,13 @@
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
+use crate::search::keyword::Label;
 use rusqlite::{params, Connection, ErrorCode, OptionalExtension, TransactionBehavior};
 
 pub const FILE_NAME: &str = "search.sqlite";
 
 /// The schema this code writes, in `PRAGMA user_version`.
-const SCHEMA: i64 = 2;
+const SCHEMA: i64 = 3;
 /// How long to wait for another connection's write.
 const BUSY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
@@ -164,6 +168,15 @@ impl SearchStore {
                          PRIMARY KEY (photo_id, config_id));",
                 )?;
             }
+            if version < 3 {
+                tx.execute_batch(
+                    "CREATE TABLE labels (
+                         photo_id INTEGER NOT NULL REFERENCES photo(id) ON DELETE CASCADE,
+                         config_id INTEGER NOT NULL REFERENCES config(id),
+                         list TEXT NOT NULL,
+                         PRIMARY KEY (photo_id, config_id));",
+                )?;
+            }
             if version < SCHEMA {
                 tx.pragma_update(None, "user_version", SCHEMA)?;
             }
@@ -197,21 +210,22 @@ impl SearchStore {
         Ok(ConfigId(id))
     }
 
-    /// Those of `photos` with no vector under `config` for the file as it is
-    /// now, whose fingerprint `key` gives. A photo whose file can't be read
-    /// counts as stale; indexing it will say why.
+    /// Those of `photos` that lack a result under some of `configs` for the
+    /// file as it is now, whose fingerprint `key` gives. A photo whose file
+    /// can't be read counts as stale; indexing it will say why.
     pub fn stale(
         &self,
         photos: &[PathBuf],
-        config: ConfigId,
+        configs: &[ConfigId],
         key: impl Fn(&Path) -> Option<i64>,
     ) -> Result<Vec<PathBuf>, StoreError> {
         self.without_row(
             photos,
-            config,
+            configs,
             key,
-            "SELECT p.key FROM photo p JOIN embedding e ON e.photo_id = p.id
-             WHERE p.path = ?1 AND e.config_id = ?2",
+            "SELECT p.key FROM photo p WHERE p.path = ?1 AND (
+                 EXISTS (SELECT 1 FROM embedding WHERE photo_id = p.id AND config_id = ?2)
+                 OR EXISTS (SELECT 1 FROM labels WHERE photo_id = p.id AND config_id = ?2))",
         )
     }
 
@@ -219,44 +233,47 @@ impl SearchStore {
     pub fn untried(
         &self,
         photos: &[PathBuf],
-        config: ConfigId,
+        configs: &[ConfigId],
         key: impl Fn(&Path) -> Option<i64>,
     ) -> Result<Vec<PathBuf>, StoreError> {
         self.without_row(
             photos,
-            config,
+            configs,
             key,
             "SELECT p.key FROM photo p WHERE p.path = ?1 AND (
                  EXISTS (SELECT 1 FROM embedding WHERE photo_id = p.id AND config_id = ?2)
+                 OR EXISTS (SELECT 1 FROM labels WHERE photo_id = p.id AND config_id = ?2)
                  OR EXISTS (SELECT 1 FROM failure WHERE photo_id = p.id AND config_id = ?2))",
         )
     }
 
-    /// Those of `photos` for which `sql` finds no key, or one that isn't the
-    /// file's now.
+    /// Those of `photos` for which `sql` finds no key under one of `configs`,
+    /// or one that isn't the file's now.
     fn without_row(
         &self,
         photos: &[PathBuf],
-        config: ConfigId,
+        configs: &[ConfigId],
         key: impl Fn(&Path) -> Option<i64>,
         sql: &str,
     ) -> Result<Vec<PathBuf>, StoreError> {
+        if configs.is_empty() {
+            return Ok(Vec::new());
+        }
         let mut query = self.conn.prepare_cached(sql)?;
         let mut out = Vec::new();
         for photo in photos {
-            let Some(path) = photo.to_str() else {
+            let (Some(path), Some(now)) = (photo.to_str(), key(photo)) else {
                 out.push(photo.clone());
                 continue;
             };
-            let stored: Option<i64> = query
-                .query_row(params![path, config.0], |r| r.get(0))
-                .optional()?;
-            let fresh = match (stored, key(photo)) {
-                (Some(stored), Some(now)) => stored == now,
-                _ => false,
-            };
-            if !fresh {
-                out.push(photo.clone());
+            for config in configs {
+                let stored: Option<i64> = query
+                    .query_row(params![path, config.0], |r| r.get(0))
+                    .optional()?;
+                if stored != Some(now) {
+                    out.push(photo.clone());
+                    break;
+                }
             }
         }
         Ok(out)
@@ -285,6 +302,64 @@ impl SearchStore {
         )?;
         tx.commit()?;
         Ok(())
+    }
+
+    /// Store `photo`'s labels under `config`, as [`put_vector`](Self::put_vector)
+    /// does its vector.
+    pub fn put_labels(
+        &mut self,
+        photo: &Path,
+        key: i64,
+        config: ConfigId,
+        labels: &[Label],
+    ) -> Result<(), StoreError> {
+        let list: Vec<String> = labels
+            .iter()
+            .map(|(name, sure)| format!("{name}={sure:.3}"))
+            .collect();
+        let tx = self.write()?;
+        let id = photo_row(&tx, photo, key)?;
+        tx.execute(
+            "DELETE FROM failure WHERE photo_id = ?1 AND config_id = ?2",
+            params![id, config.0],
+        )?;
+        tx.execute(
+            "INSERT OR REPLACE INTO labels (photo_id, config_id, list) VALUES (?1, ?2, ?3)",
+            params![id, config.0, list.join(" ")],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// `photo`'s labels under `config`. `None` when it has not been looked at
+    /// as its file is now, by its fingerprint `key`.
+    pub fn labels(
+        &self,
+        photo: &Path,
+        key: Option<i64>,
+        config: ConfigId,
+    ) -> Result<Option<Vec<Label>>, StoreError> {
+        let Some(path) = photo.to_str() else {
+            return Ok(None);
+        };
+        let row: Option<(i64, String)> = self
+            .conn
+            .prepare_cached(
+                "SELECT p.key, l.list FROM photo p JOIN labels l ON l.photo_id = p.id
+                 WHERE p.path = ?1 AND l.config_id = ?2",
+            )?
+            .query_row(params![path, config.0], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()?;
+        Ok(row
+            .filter(|(stored, _)| Some(*stored) == key)
+            .map(|(_, list)| {
+                list.split(' ')
+                    .filter_map(|l| {
+                        let (name, sure) = l.split_once('=')?;
+                        Some((name.to_string(), sure.parse().ok()?))
+                    })
+                    .collect()
+            }))
     }
 
     /// Note that `photo`'s file, as it was when `key` was taken, could not
@@ -405,6 +480,7 @@ fn photo_row(tx: &rusqlite::Transaction, photo: &Path, key: i64) -> Result<i64, 
         Some((id, old_key)) => {
             if old_key != key {
                 tx.execute("DELETE FROM embedding WHERE photo_id = ?1", params![id])?;
+                tx.execute("DELETE FROM labels WHERE photo_id = ?1", params![id])?;
                 tx.execute("DELETE FROM failure WHERE photo_id = ?1", params![id])?;
                 tx.execute("UPDATE photo SET key = ?1 WHERE id = ?2", params![key, id])?;
             }
@@ -482,14 +558,18 @@ mod tests {
         let mut store = SearchStore::in_memory();
         let siglip = store.config("vector", "siglip2", "{}").unwrap();
         assert_eq!(
-            store.stale(&[a.clone(), b.clone()], siglip, key).unwrap(),
+            store
+                .stale(&[a.clone(), b.clone()], &[siglip], key)
+                .unwrap(),
             vec![a.clone(), b.clone()]
         );
         store
             .put_vector(&a, key(&a).unwrap(), siglip, &[0.6, 0.8])
             .unwrap();
         assert_eq!(
-            store.stale(&[a.clone(), b.clone()], siglip, key).unwrap(),
+            store
+                .stale(&[a.clone(), b.clone()], &[siglip], key)
+                .unwrap(),
             vec![b.clone()]
         );
         let c = s.0.join("missing.jpg");
@@ -514,12 +594,16 @@ mod tests {
             .put_vector(&a, key(&a).unwrap(), siglip, &[1.0])
             .unwrap();
         assert_eq!(
-            store.stale(std::slice::from_ref(&a), other, key).unwrap(),
+            store
+                .stale(std::slice::from_ref(&a), &[other], key)
+                .unwrap(),
             vec![a.clone()]
         );
         std::fs::write(&a, b"a longer file").unwrap();
         assert_eq!(
-            store.stale(std::slice::from_ref(&a), siglip, key).unwrap(),
+            store
+                .stale(std::slice::from_ref(&a), &[siglip], key)
+                .unwrap(),
             vec![a]
         );
     }
@@ -630,12 +714,16 @@ mod tests {
         let mut store = SearchStore::in_memory();
         let c = store.config("vector", "m", "{}").unwrap();
         store.put_failure(&a, key(&a).unwrap(), c).unwrap();
-        assert!(store.untried(&all, c, key).unwrap().is_empty());
-        assert_eq!(store.stale(&all, c, key).unwrap(), all, "a pick tries it");
+        assert!(store.untried(&all, &[c], key).unwrap().is_empty());
+        assert_eq!(
+            store.stale(&all, &[c], key).unwrap(),
+            all,
+            "a pick tries it"
+        );
         std::fs::write(&a, b"mended file").unwrap();
-        assert_eq!(store.untried(&all, c, key).unwrap(), all);
+        assert_eq!(store.untried(&all, &[c], key).unwrap(), all);
         store.put_vector(&a, key(&a).unwrap(), c, &[1.0]).unwrap();
-        assert!(store.untried(&all, c, key).unwrap().is_empty());
+        assert!(store.untried(&all, &[c], key).unwrap().is_empty());
     }
 
     #[test]
@@ -670,7 +758,7 @@ mod tests {
             store.put_vector(p, 7, c, &[1.0]).unwrap();
             store
                 .conn
-                .execute_batch("DROP TABLE failure; PRAGMA user_version = 1;")
+                .execute_batch("DROP TABLE failure; DROP TABLE labels; PRAGMA user_version = 1;")
                 .unwrap();
         }
         let mut store = SearchStore::open(&s.0).unwrap();
@@ -678,6 +766,41 @@ mod tests {
         let all = [p.to_path_buf()];
         assert_eq!(store.vectors(&all, c, 1, |_| Some(7)).unwrap().0.len(), 1);
         store.put_failure(Path::new("/p/b.jpg"), 1, c).unwrap();
+        store.put_labels(p, 7, c, &[]).unwrap();
+    }
+
+    #[test]
+    fn labels_read_back_and_go_when_the_file_changes() {
+        let mut store = SearchStore::in_memory();
+        let (words, model) = (
+            store.config("labels", "m", "{}").unwrap(),
+            store.config("vector", "m", "{}").unwrap(),
+        );
+        let p = Path::new("/p/a.jpg");
+        let all = [p.to_path_buf()];
+        let sky = vec![("blue_sky".to_string(), 0.9)];
+        let now = |k| move |_: &Path| Some(k);
+        store.put_labels(p, 1, words, &sky).unwrap();
+        assert_eq!(store.labels(p, Some(1), words).unwrap(), Some(sky));
+        assert_eq!(store.labels(p, Some(2), words).unwrap(), None);
+        assert!(store.untried(&all, &[words], now(1)).unwrap().is_empty());
+        assert_eq!(
+            store.untried(&all, &[words, model], now(1)).unwrap(),
+            all,
+            "it still lacks its vector"
+        );
+        store.put_vector(p, 2, model, &[1.0]).unwrap();
+        assert_eq!(store.labels(p, Some(2), words).unwrap(), None);
+        store.put_labels(p, 2, words, &[]).unwrap();
+        assert_eq!(
+            store.labels(p, Some(2), words).unwrap(),
+            Some(Vec::new()),
+            "looked at, and nothing seen"
+        );
+        assert!(store
+            .stale(&all, &[words, model], now(2))
+            .unwrap()
+            .is_empty());
     }
 
     /// The two walks, the search worker and a second window can all open a

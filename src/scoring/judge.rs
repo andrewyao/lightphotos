@@ -120,13 +120,17 @@ pub fn vision_signals(rgba: &[u8], width: u32, height: u32) -> Result<VisionSign
 
 /// An independent `CGImage` copy of opaque RGBA pixels.
 #[cfg(target_os = "macos")]
-fn cgimage(
+pub(crate) fn cgimage(
     rgba: &[u8],
     width: u32,
     height: u32,
 ) -> Result<objc2_core_foundation::CFRetained<objc2_core_graphics::CGImage>, String> {
     let row = width as usize * 4;
-    let mut buffer = rgba[..row * height as usize].to_vec();
+    let mut buffer = rgba
+        .get(..row * height as usize)
+        .filter(|b| !b.is_empty())
+        .ok_or("no pixels to analyze")?
+        .to_vec();
     // SAFETY: `buffer` holds `row * height` bytes and outlives the context,
     // and `bitmap_context_image` copies the pixels out before it drops.
     let ctx = unsafe {

@@ -2726,6 +2726,7 @@ dependencies = [
  "skrifa",
  "tokenizers 0.22.2",
  "trash",
+ "unicode-normalization-alignments",
  "ureq",
  "uuid",
  "wasm-bindgen",

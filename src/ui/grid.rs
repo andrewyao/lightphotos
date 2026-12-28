@@ -222,6 +222,11 @@ fn no_matches(ui: &mut egui::Ui, app: &App, out: &mut FrameOutput) {
             }
             ui.add_space(8.0);
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if app.search_text().is_some() && super::search::without_model(app).is_some() {
+            super::search::get_model(ui, app, out);
+            ui.add_space(8.0);
+        }
         if ui.button(t.show_all_photos).clicked() {
             #[cfg(not(target_arch = "wasm32"))]
             if app.search_text().is_some() {

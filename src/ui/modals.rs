@@ -158,6 +158,9 @@ pub(super) fn search_question_modal(ui: &egui::Ui, app: &App, out: &mut FrameOut
                 if app.auto_index_on() {
                     ui.label(t.search_model_auto);
                 }
+                if let Some(without) = super::search::without_model(app) {
+                    form::hint(ui, without);
+                }
             }
         }
         let buttons = [
@@ -691,6 +694,12 @@ pub(super) fn settings_modal(ui: &egui::Ui, app: &App, out: &mut FrameOutput) {
                         if !app.search_on() {
                             return;
                         }
+                        if let Some(without) = super::search::without_model(app) {
+                            form.row(ui, "", |ui| {
+                                super::search::get_model(ui, app, out);
+                                form::hint(ui, without);
+                            });
+                        }
                         form.row(ui, "", |ui| {
                             let mut on = app.auto_index_on();
                             if ui.checkbox(&mut on, t.auto_index).changed() {
@@ -733,18 +742,17 @@ fn auto_index_lines(app: &App) -> Vec<String> {
     use crate::app::AutoIndexPause as Pause;
     let t = t();
     let s = app.auto_index_status();
-    if s.pause == Some(Pause::Off) {
+    if matches!(s.pause, Some(Pause::Off | Pause::NoModel)) {
         return Vec::new();
     }
     let mut lines = Vec::new();
     if s.left > 0 {
         lines.push((t.auto_index_left)(s.left, s.total));
         let why = match s.pause {
-            None | Some(Pause::Off) => None,
+            None | Some(Pause::Off | Pause::NoModel) => None,
             Some(Pause::Working) => Some(t.auto_index_waits),
             Some(Pause::Battery) => Some(t.auto_index_battery),
             Some(Pause::OtherWindow) => Some(t.auto_index_other_window),
-            Some(Pause::NoModel) => Some(t.auto_index_no_model),
             Some(Pause::Failed) => Some(t.auto_index_failed),
         };
         lines.extend(why.map(str::to_string));
