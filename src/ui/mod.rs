@@ -203,6 +203,14 @@ pub enum UiAction {
     RemoveFolder(std::path::PathBuf),
     /// Open the folder picker (`App::open_folder_picker`).
     PickFolder,
+    /// Show the Apple Photos library (`App::open_apple_photos`).
+    OpenApplePhotos,
+    /// Whether Send to Apple Photos makes the Picks favorites.
+    #[cfg_attr(
+        not(all(target_os = "macos", feature = "apple-photos")),
+        allow(dead_code, reason = "only that build has the dialog")
+    )]
+    SetSendFavorites(bool),
     #[cfg(target_arch = "wasm32")]
     OpenSamples,
     /// Leave the Loupe for the Grid, as the G key does.
@@ -343,6 +351,8 @@ pub enum BulkKind {
     AutoToneAll,
     /// Move to the Trash.
     Delete,
+    /// Give Apple Photos the edited versions (`app/photos_send.rs`).
+    SendToPhotos,
 }
 
 /// What the Generative brush's controls ask for. Not in the browser, which
@@ -574,6 +584,8 @@ pub fn draw(ui: &mut egui::Ui, app: &mut App) -> FrameOutput {
 /// The dialogs, each drawn only while it is open.
 fn dialogs(ui: &mut egui::Ui, app: &App, out: &mut FrameOutput) {
     confirm_modal(ui, app, out);
+    #[cfg(all(target_os = "macos", feature = "apple-photos"))]
+    modals::send_to_photos_modal(ui, app, out);
     delete_group_modal(ui, app, out);
     delete_preset_modal(ui, app, out);
     preset_name_modal(ui, app, out);
@@ -881,7 +893,7 @@ fn loupe_title(ui: &mut egui::Ui, app: &App, folder: String, out: &mut FrameOutp
     let Some(path) = app.selected_path() else {
         return;
     };
-    let Some(name) = path.file_name().map(|n| n.to_string_lossy().into_owned()) else {
+    let Some(name) = crate::apple_photos::display_name(&path) else {
         return;
     };
     ui.add_space(gap);

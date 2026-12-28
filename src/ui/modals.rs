@@ -14,6 +14,7 @@ pub(super) fn confirm_modal(ui: &egui::Ui, app: &App, out: &mut FrameOutput) {
         BulkKind::ApplySettings => t.apply_settings,
         BulkKind::AutoTone | BulkKind::AutoToneAll => t.auto_tone,
         BulkKind::Delete => t.bulk_delete,
+        BulkKind::SendToPhotos => return,
     };
     let role = if kind == BulkKind::Delete {
         Role::Danger
@@ -27,6 +28,45 @@ pub(super) fn confirm_modal(ui: &egui::Ui, app: &App, out: &mut FrameOutput) {
             Button::new(t.cancel, Role::Cancel),
             Button::new(action, role),
         ];
+        match form::footer(ui, &buttons) {
+            Some(Role::Cancel) => out.actions.push(UiAction::CancelPending),
+            Some(_) => out.actions.push(UiAction::ConfirmPending),
+            None => {}
+        }
+    });
+    if resp.should_close() {
+        out.actions.push(UiAction::CancelPending);
+    }
+}
+
+#[cfg(all(target_os = "macos", feature = "apple-photos"))]
+pub(super) fn send_to_photos_modal(ui: &egui::Ui, app: &App, out: &mut FrameOutput) {
+    let Some(form) = app.send_form() else {
+        return;
+    };
+    let t = t();
+    let resp = form::dialog(ui.ctx(), "send_to_photos", form::DIALOG_WIDTH, |ui| {
+        form::title(ui, t.send_to_photos);
+        if form.edited > 0 {
+            ui.label((t.confirm_send)(form.edited));
+        }
+        match form.replaces {
+            None => form::hint(ui, t.send_checking),
+            Some(0) => {}
+            Some(n) => form::error(ui, &(t.send_replaces)(n)),
+        }
+        if form.picks > 0 {
+            let mut on = form.favorites;
+            if ui
+                .checkbox(&mut on, (t.send_favorites)(form.picks))
+                .changed()
+            {
+                out.actions.push(UiAction::SetSendFavorites(on));
+            }
+        }
+        let mut send = Button::new(t.send, Role::Primary);
+        send.enabled = app.send_ready();
+        let buttons = [Button::new(t.cancel, Role::Cancel), send];
         match form::footer(ui, &buttons) {
             Some(Role::Cancel) => out.actions.push(UiAction::CancelPending),
             Some(_) => out.actions.push(UiAction::ConfirmPending),

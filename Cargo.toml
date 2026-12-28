@@ -135,6 +135,22 @@ heap-stats = ["dep:cap"]
 # export, ComfyUI and `--control`. Off by default: the direct downloads keep them.
 app-store = []
 
+# Browsing Apple Photos through PhotoKit (`src/apple_photos/`), macOS only.
+# `scripts/make-dmg.sh` turns it on: PhotoKit needs a usage string and an
+# entitlement that only that bundle carries, and the App Store build leaves
+# the framework out. It can't be combined with `app-store`.
+apple-photos = [
+    "dep:objc2-photos",
+    "dep:block2",
+    "dep:dispatch2",
+    "objc2-app-kit/NSGraphicsContext",
+    "objc2-app-kit/NSImage",
+    "objc2-app-kit/NSImageRep",
+    "objc2-app-kit/objc2-core-graphics",
+    "objc2-foundation/NSBundle",
+    "objc2-foundation/NSDate",
+]
+
 # Census. Compiles lightwatch's counters and its emit thread in; with it off,
 # every tracked type is the struct it would have been without the attribute.
 lightwatch = ["lightwatch/enabled"]
@@ -224,6 +240,30 @@ objc2-core-video = { version = "0.3.2", default-features = false, features = [
     "CVImageBuffer",
     "CVPixelBuffer",
     "CVReturn",
+] }
+# Apple Photos (`apple_photos/kit.rs`), only with the `apple-photos` feature.
+block2 = { version = "0.6", optional = true }
+dispatch2 = { version = "0.3", optional = true }
+objc2-photos = { version = "0.3.2", optional = true, default-features = false, features = [
+    "std",
+    "PHAdjustmentData",
+    "PHAsset",
+    "PHAssetChangeRequest",
+    "PHAssetResource",
+    "PHAssetResourceManager",
+    "PHChangeRequest",
+    "PHContentEditingInput",
+    "PHContentEditingOutput",
+    "PHFetchOptions",
+    "PHFetchResult",
+    "PHImageManager",
+    "PHObject",
+    "PHPhotoLibrary",
+    "PhotosTypes",
+    "block2",
+    "dispatch2",
+    "objc2-app-kit",
+    "objc2-core-foundation",
 ] }
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]

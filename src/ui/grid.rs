@@ -43,6 +43,23 @@ pub(super) fn folder_list(ui: &mut egui::Ui, app: &App, out: &mut FrameOutput) {
             out.actions.push(UiAction::PickFolder);
         }
     };
+    let apple_photos = |ui: &mut egui::Ui, out: &mut FrameOutput| {
+        if !crate::app::apple_photos::AVAILABLE {
+            return;
+        }
+        ui.add_space(font_size::px(ui.style(), form::ROW_GAP));
+        let b = form::Button {
+            label: t.apple_photos,
+            role: form::Role::Cancel,
+            enabled: !pending,
+        };
+        if form::button(ui, &b)
+            .on_hover_text(t.apple_photos_tip)
+            .clicked()
+        {
+            out.actions.push(UiAction::OpenApplePhotos);
+        }
+    };
     if app.folder_roots().is_empty() {
         pick(
             ui,
@@ -51,9 +68,11 @@ pub(super) fn folder_list(ui: &mut egui::Ui, app: &App, out: &mut FrameOutput) {
             form::Role::Primary,
             t.open_folder_tip,
         );
+        apple_photos(ui, out);
         return;
     }
     pick(ui, out, t.add_folder, form::Role::Cancel, t.add_folder_tip);
+    apple_photos(ui, out);
     ui.add_space(font_size::px(ui.style(), form::ROW_GAP));
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])

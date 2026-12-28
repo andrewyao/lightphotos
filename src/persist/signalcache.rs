@@ -128,7 +128,8 @@ fn current_key(photo: &Path) -> Option<u64> {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0);
-    Some(signal_key(mtime_ms, meta.len()))
+    let len = crate::apple_photos::cache_len(photo, meta.len());
+    Some(signal_key(mtime_ms, len))
 }
 
 /// wasm has no OS paths to stat, so nothing persists there and no key is ever

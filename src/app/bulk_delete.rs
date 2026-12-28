@@ -22,6 +22,10 @@ use crate::persist::groups::GroupId;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, Sender};
 
+/// The result of each photo of a delete the user turned down in macOS's own
+/// prompt. Nothing went wrong, so it is not reported.
+const DECLINED: &str = "declined";
+
 /// A finished trash call.
 type DeleteResult = (PathBuf, Result<(), String>);
 
@@ -182,6 +186,11 @@ impl App {
     /// Begin trashing `paths`. Refused while another delete or an export is
     /// running: the export reads bytes from files this batch would remove.
     pub(super) fn start_delete(&mut self, paths: Vec<PathBuf>) {
+        #[cfg(all(target_os = "macos", feature = "apple-photos"))]
+        if paths.iter().any(|p| crate::apple_photos::in_mirror(p)) {
+            self.start_delete_with(paths, spawn_apple_photos_worker);
+            return;
+        }
         self.start_delete_with(
             paths,
             #[cfg(not(target_arch = "wasm32"))]
@@ -298,6 +307,10 @@ impl App {
                         trashed.push(path.clone());
                         true
                     }
+                    Err(e) if e == DECLINED => {
+                        d.errors += 1;
+                        false
+                    }
                     Err(e) => {
                         eprintln!("[lightphotos] trash failed for {}: {e}", path.display());
                         d.errors += 1;
@@ -320,6 +333,9 @@ impl App {
                 &origin.1,
             );
         }
+        // Photos keeps a deleted photo for 30 days, and its edits here come
+        // back with it.
+        forget.retain(|p| !crate::apple_photos::in_mirror(p));
         #[cfg(not(target_arch = "wasm32"))]
         if !forget.is_empty() {
             self.folder_store.forget_photos(&forget);
@@ -479,6 +495,41 @@ impl App {
 #[cfg(not(target_arch = "wasm32"))]
 fn spawn_trash_worker(done_tx: Sender<DeleteResult>) -> Option<Sender<PathBuf>> {
     spawn_trash_worker_with(done_tx, crate::shell::trash::move_to_trash)
+}
+
+/// Deletes the whole batch from Apple Photos in one call, so macOS asks the
+/// user once. `admit` queues every path in one frame, so a short pause means
+/// the batch is complete.
+#[cfg(all(target_os = "macos", feature = "apple-photos"))]
+fn spawn_apple_photos_worker(done_tx: Sender<DeleteResult>) -> Option<Sender<PathBuf>> {
+    let (submit, rx) = channel::<PathBuf>();
+    let spawned = std::thread::Builder::new()
+        .name("apple-photos-delete".into())
+        .spawn(move || {
+            while let Ok(first) = rx.recv() {
+                let mut batch = vec![first];
+                while let Ok(next) = rx.recv_timeout(std::time::Duration::from_millis(100)) {
+                    batch.push(next);
+                }
+                let result = match crate::apple_photos::delete(&batch) {
+                    Ok(true) => Ok(()),
+                    Ok(false) => Err(DECLINED.to_string()),
+                    Err(e) => Err(e),
+                };
+                for path in batch {
+                    if done_tx.send((path, result.clone())).is_err() {
+                        return;
+                    }
+                }
+            }
+        });
+    match spawned {
+        Ok(_) => Some(submit),
+        Err(e) => {
+            eprintln!("[lightphotos] could not start the delete worker: {e}");
+            None
+        }
+    }
 }
 
 /// [`spawn_trash_worker`] with the per-photo trash call passed in, so a test

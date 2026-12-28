@@ -873,6 +873,9 @@ pub struct Loader {
     /// See [`Loader::thumb_epoch`].
     thumb_epoch: u64,
 
+    /// See [`Loader::take_missing_originals`].
+    missing_originals: std::collections::BTreeSet<PathBuf>,
+
     meta_inflight: HashSet<PathBuf>,
 
     exif_inflight: HashSet<PathBuf>,
@@ -1001,6 +1004,7 @@ impl Loader {
             full_failed: HashSet::new(),
             thumb_capacity: limits.thumbs,
             thumb_epoch: next_thumb_epoch(),
+            missing_originals: Default::default(),
             meta_inflight: HashSet::new(),
             exif_inflight: HashSet::new(),
             bake_inflight: HashMap::new(),
@@ -1074,7 +1078,15 @@ impl Loader {
     /// `Yes`: with no workers, a path-only job on wasm32, or a poisoned queue
     /// nothing would ever clear the marker, and the frame loop would poll
     /// forever.
-    fn enqueue(&self, job: Job) -> Enqueued {
+    fn enqueue(&mut self, job: Job) -> Enqueued {
+        // An Apple Photos stub has no pixels yet. The app downloads the
+        // original and asks again.
+        if let Job::Speed(path, ..) | Job::Preview(path, ..) | Job::Full(path, ..) = &job {
+            if crate::apple_photos::is_stub(path) {
+                self.missing_originals.insert(path.clone());
+                return Enqueued::NoWorkers;
+            }
+        }
         if self.workers == 0 {
             return Enqueued::NoWorkers;
         }
@@ -1086,6 +1098,12 @@ impl Loader {
             return Enqueued::NoWorkers;
         }
         push_job(&self.shared, job)
+    }
+
+    /// The photos asked for since the last call whose originals must be
+    /// downloaded first.
+    pub fn take_missing_originals(&mut self) -> std::collections::BTreeSet<PathBuf> {
+        std::mem::take(&mut self.missing_originals)
     }
 
     /// Queues the `Preview` decode for a landed `Speed` result, but only if the

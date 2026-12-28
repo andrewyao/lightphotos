@@ -686,14 +686,16 @@ fn read_photo(path: &Path) -> Photo {
     // A decoder that panics on one hostile file costs that photo its row
     // and its location, not the dialog or the run.
     let facts = std::panic::catch_unwind(|| {
+        crate::apple_photos::ensure_local(path).ok()?;
         let meta = image_decode::read_metadata(path);
-        Facts {
+        Some(Facts {
             camera: CameraKey::of(&meta),
             has_gps: meta.gps.is_some(),
             stamp: image_decode::capture_stamp(path),
-        }
+        })
     })
-    .ok();
+    .ok()
+    .flatten();
     Photo {
         path: path.to_path_buf(),
         facts,

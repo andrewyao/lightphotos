@@ -467,6 +467,37 @@ flowchart LR
 - The default catalog is in the app's own settings folder, because
   `~/Pictures` needs a permission of its own.
 
+### Apple Photos
+
+The DMG build (`--features apple-photos`) shows the Apple Photos library as a
+folder. The App Store build does not have it.
+
+```mermaid
+flowchart LR
+  lib[(Photos library, iCloud)] -->|list a month| sync[apple_photos::sync]
+  sync --> stub[Empty stub file, one for each photo]
+  stub -->|Grid| thumb[Thumbnail from Photos]
+  stub -->|Loupe, export, scoring| local[ensure_local downloads the original]
+  local --> edit[Ratings and edits in sidecars]
+  edit -->|Send to Apple Photos| lib
+```
+
+- The mirror is `Apple Photos/YYYY/YYYY-MM/` in the app's settings folder. Its
+  sidecars are the only copy of the ratings and edits.
+- A stub is a file of zero bytes. Its modified time is the capture date.
+- Each file name has a tag from the photo's Photos identifier, so a lost index
+  does not attach edits to the wrong photo. `display_name` removes the tag.
+- The loader does not decode a stub. It records the path, and the app downloads
+  the original only while the Loupe is open.
+- Cache keys use a length of 0 for a mirror file, so a thumbnail stays valid
+  after a download and after an eviction.
+- At launch, the least recently used originals become stubs again if all of
+  them use more than 20 GB.
+- If a photo leaves Photos, its file goes but its sidecar stays. The edits come
+  back if the photo comes back.
+- LightPhotos changes the library only through Send to Apple Photos and through
+  delete. An agent can do neither.
+
 ### Memory budget
 
 Decoded pixels cost 4 bytes a pixel in RGBA8 and 8 bytes a pixel in
@@ -962,6 +993,9 @@ already keeps handles for.
 | `renderer/raw_render.rs` | Builds the GPU tonemap pipeline (`shaders/raw_shader.wgsl`) for `PixelFormat::LinearF16` images | all (fed by rawler's RAW develops off macOS, and on macOS with the Apple tone curve off) |
 | `jobs/thumbnail.rs` | Decode-at-size for both the Loupe's screen-fit preview and Grid thumbnails, plus the on-disk `.thumb.jpg` cache in `.lightphotos/` | macOS (ImageIO) + Linux/Windows (`kamadak-exif`/`rawler`); wasm32 keeps the same entry naming through `web/web_thumb_cache.rs` |
 | `decode/image_encode.rs` | JPEG write for export | macOS (ImageIO) / Linux/Windows (`mozjpeg-rs`) |
+| `apple_photos/kit.rs` | Every PhotoKit call | macOS, `apple-photos` feature |
+| `apple_photos/{mirror,sync}.rs` | The mirror folder: stubs, index, names, download, eviction | macOS, `apple-photos` feature |
+| `app/{apple_photos,photos_send}.rs` | Open the library, download for the Loupe, Send to Apple Photos | macOS, `apple-photos` feature |
 | `decode/coregraphics.rs` | Shared CFURL/bitmap-context setup for `decode/image_decode/mod.rs`/`decode/image_encode.rs` | macOS |
 | `renderer/mod.rs` | GPU upload + draw of the currently-shown image | all (wgpu → Metal / Vulkan-GL / WebGPU) |
 | `shaders/base.wgsl` | Builds the base layer (Clarity, Dehaze, Texture) on the GPU; `develop/base.rs` is its CPU twin | all |

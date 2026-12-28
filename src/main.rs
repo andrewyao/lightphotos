@@ -24,6 +24,7 @@
 //! into `App` calls. Viewer state and behavior live in [`app`].
 
 mod app;
+mod apple_photos;
 mod autotone;
 #[cfg(not(target_arch = "wasm32"))]
 mod comfy;
@@ -635,6 +636,7 @@ impl App {
         let vision_pending = self.request_face_quality();
         let scoring = self.pump_scoring();
         let geotagging = self.pump_geotag();
+        let apple_photos = self.poll_apple_photos();
 
         // Segmentation starts from user actions, so it has no `request_*` call.
         self.poll_selection_mask();
@@ -675,6 +677,7 @@ impl App {
                 || vision_pending
                 || scoring
                 || geotagging
+                || apple_photos
                 || detecting
                 || scanning_presets
             {
@@ -735,6 +738,8 @@ fn main() {
     // Before `--drive` too, which moves the settings to a scratch folder: a
     // sandboxed run reaches the folders the person has already picked.
     shell::access::restore_all();
+    #[cfg(all(target_os = "macos", feature = "apple-photos"))]
+    apple_photos::evict();
 
     match shell::drive::Args::from_env() {
         Ok(Some(args)) => std::process::exit(shell::drive::run(args)),

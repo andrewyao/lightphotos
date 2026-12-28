@@ -642,7 +642,17 @@ pub struct Exporter {
 impl Exporter {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn new() -> Self {
-        Self::with_runner(do_export)
+        Self::with_prepare(|_| Ok(()))
+    }
+
+    /// `new`, with `prepare` run on the worker before it reads each source,
+    /// for one that has to be fetched first.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn with_prepare(prepare: fn(&std::path::Path) -> Result<(), String>) -> Self {
+        Self::with_runner(move |job| {
+            prepare(&job.src)?;
+            do_export(job)
+        })
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -652,7 +662,9 @@ impl Exporter {
 
     /// `new`, with the per-photo work swapped out so a test can make it panic.
     #[cfg(not(target_arch = "wasm32"))]
-    fn with_runner(run: fn(&ExportJob) -> Result<ExportLanding, String>) -> Self {
+    fn with_runner(
+        run: impl Fn(&ExportJob) -> Result<ExportLanding, String> + Send + Sync + 'static,
+    ) -> Self {
         let cores = std::thread::available_parallelism()
             .map(|n| n.get())
             .unwrap_or(4);

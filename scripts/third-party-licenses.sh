@@ -40,7 +40,7 @@ PATCHES="$(sed -n 's/^PATCHES="\(.*\)"$/\1/p' scripts/setup-vendor-rawler.sh)"
 [[ -n "$PATCHES" ]] || { echo "error: no PATCHES= line in scripts/setup-vendor-rawler.sh" >&2; exit 1; }
 
 generate() {
-  cargo about generate --frozen about.hbs
+  cargo about generate --frozen --features apple-photos about.hbs
   cat <<EOF
 ################################################################################
 Bundled assets that are not crates

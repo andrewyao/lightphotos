@@ -23,6 +23,21 @@ Keyboard shortcuts are in [`docs/KEYBOARD_SHORTCUTS.md`](docs/KEYBOARD_SHORTCUTS
 (or press `?` in the app). The architecture diagrams are in
 [`docs/SYSTEM_DIAGRAM.md`](docs/SYSTEM_DIAGRAM.md).
 
+## Apple Photos
+
+On a Mac, the Apple Photos button (or File > Apple Photos) shows your Photos
+library by month. Browsing uses Photos' own thumbnails. A photo's original
+downloads from iCloud when you open, export, score or paint on it.
+
+Ratings and edits stay in LightPhotos until you choose File > Send to Apple
+Photos, which adds your edited version there and can mark Picks as favorites.
+Photos keeps the original. Moving a photo to the Trash puts it in Photos'
+Recently Deleted.
+
+This is in the downloaded app (`scripts/make-dmg.sh`), not in the App Store
+build or a plain `cargo run`. It doesn't show albums, videos or Live Photo
+motion.
+
 ## Generative fill with ComfyUI
 
 LightPhotos can remove or replace part of a photo: paint over it, and an
@@ -208,7 +223,7 @@ run with `LIGHTPHOTOS_UPDATE_LATEST=0.2.0`.
 The top of the script lists the certificates, provisioning profile and API key
 it needs. An upload is not a review submission; that is done on the App Store
 Connect site. This build runs in the App Sandbox with no network access, so it
-has no Immich export, ComfyUI, control channel or update check.
+has no Immich export, ComfyUI, control channel, Apple Photos or update check.
 
 ---
 

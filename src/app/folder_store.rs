@@ -799,6 +799,8 @@ impl App {
                 0 => (t.confirm_delete)(self.selected_member_paths().len()),
                 groups => (t.confirm_delete_groups)(self.selected_member_paths().len(), groups),
             },
+            // Its own dialog: `modals::send_to_photos_modal`.
+            ui::BulkKind::SendToPhotos => return None,
         };
         Some((kind, prompt))
     }
@@ -811,7 +813,9 @@ impl App {
         if matches!(
             self.pending_confirm,
             Some(PendingConfirm::DeleteGroup { focus: None })
-        ) {
+        ) || (self.pending_confirm == Some(PendingConfirm::Bulk(ui::BulkKind::SendToPhotos))
+            && !self.send_ready())
+        {
             return;
         }
         match self.pending_confirm.take() {
@@ -844,6 +848,10 @@ impl App {
     /// Opens the confirm modal for `kind` when something is selected.
     pub(super) fn request_bulk(&mut self, kind: ui::BulkKind) {
         if kind == ui::BulkKind::Delete && !self.delete_available() {
+            return;
+        }
+        if kind == ui::BulkKind::SendToPhotos {
+            self.request_send_to_photos();
             return;
         }
         let available = match kind {
@@ -922,6 +930,7 @@ impl App {
             ui::BulkKind::AutoTone => self.auto_tone_selection(),
             ui::BulkKind::AutoToneAll => self.auto_tone_all(),
             ui::BulkKind::Delete => self.delete_selection(),
+            ui::BulkKind::SendToPhotos => self.send_to_photos(),
         }
     }
 

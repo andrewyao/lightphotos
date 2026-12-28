@@ -29,7 +29,9 @@ pub enum MenuCommand {
     NewCatalog,
     OpenCatalog,
     OpenFolder,
+    ApplePhotos,
     Export,
+    SendToPhotos,
     Undo,
     Redo,
     Cut,
@@ -118,9 +120,8 @@ impl MenuCommand {
             BiggerText => (alt, KeyCode::Equal),
             SmallerText => (alt, KeyCode::Minus),
             KeyboardShortcuts => (ModifiersState::SHIFT, KeyCode::Slash),
-            AutoToneSelection | ScorePhotos | GroupBursts | NewCatalog | OpenCatalog => {
-                return None
-            }
+            AutoToneSelection | ScorePhotos | GroupBursts | NewCatalog | OpenCatalog
+            | ApplePhotos | SendToPhotos => return None,
         })
     }
 
@@ -178,11 +179,11 @@ impl MenuCommand {
             ToggleZoom => zoom(Zoom::Cycle),
             ZoomIn => zoom(Zoom::In),
             ZoomOut => zoom(Zoom::Out),
-            Settings | NewCatalog | OpenCatalog | OpenFolder | Export | Undo | Redo | Cut
-            | Copy | Paste | SelectAll | CopySettings | PasteSettings | AutoToneSelection
-            | ScorePhotos | MoveToTrash | GroupSelected | GroupBursts | Ungroup | DeleteGroup
-            | Crop | CompareStack | InfoPanel | BeforeAfter | BiggerText | SmallerText
-            | KeyboardShortcuts => {
+            Settings | NewCatalog | OpenCatalog | OpenFolder | ApplePhotos | SendToPhotos
+            | Export | Undo | Redo | Cut | Copy | Paste | SelectAll | CopySettings
+            | PasteSettings | AutoToneSelection | ScorePhotos | MoveToTrash | GroupSelected
+            | GroupBursts | Ungroup | DeleteGroup | Crop | CompareStack | InfoPanel
+            | BeforeAfter | BiggerText | SmallerText | KeyboardShortcuts => {
                 return None;
             }
         })
@@ -308,7 +309,9 @@ const MENUS: &[(Label, Role, &[Row])] = &[
             Command(C::OpenCatalog, |m| m.open_catalog),
             Separator,
             Command(C::OpenFolder, |m| m.open_folder),
+            Command(C::ApplePhotos, |m| m.apple_photos),
             Command(C::Export, |m| m.export),
+            Command(C::SendToPhotos, |m| m.send_to_photos),
         ],
     ),
     (
@@ -503,6 +506,11 @@ fn append(
 ) {
     for row in rows {
         let appended = match row {
+            Command(C::ApplePhotos | C::SendToPhotos, _)
+                if !crate::app::apple_photos::AVAILABLE =>
+            {
+                continue
+            }
             Command(cmd, label) => {
                 let item = MenuItem::with_id(cmd.id(), label(m), true, cmd.accelerator());
                 let appended = parent.append(&item);

@@ -230,6 +230,7 @@ impl CoverageStore {
             1,
             || {},
             move |job: &DetectJob| {
+                crate::apple_photos::ensure_local(&job.photo)?;
                 detector(&job.photo, job.target, job.write).map_err(|e| e.to_string())
             },
             |job| format!("detecting {:?} panicked", job.target),

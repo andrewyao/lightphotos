@@ -124,6 +124,11 @@ if private="$(nm -u "$bin" | grep -E '\b_(CGS|SLS)[A-Z]')"; then
   die "the app imports private symbols: $private"
 fi
 
+# Apple Photos is in the direct download only (Cargo.toml's `apple-photos`).
+if otool -L "$bin" | grep -q '/Photos\.framework/'; then
+  die "the app links Photos.framework, which needs a permission this build doesn't declare"
+fi
+
 plist="$APP/Contents/Info.plist"
 cp "$ROOT/Info.plist" "$plist"
 plutil -replace CFBundleShortVersionString -string "$version" "$plist"

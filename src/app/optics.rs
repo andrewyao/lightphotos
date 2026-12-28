@@ -251,6 +251,7 @@ impl App {
         let tx = self.optics.tx.clone();
         let decode_path = path.clone();
         spawn_measure_thread(tx, path, move || {
+            crate::apple_photos::ensure_local(&decode_path)?;
             crate::jobs::thumbnail::decode_at_size(&decode_path, MEASURE_PX, EmbeddedPreview::Never)
                 .map(|img| crate::develop::chroma::measure(&img))
         })

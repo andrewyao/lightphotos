@@ -87,6 +87,11 @@ jobs:
           cargo clippy --all-targets --features app-store -- -D warnings
           cargo test --features app-store
 
+      - name: Test and lint the Apple Photos build
+        run: |
+          cargo clippy --all-targets --features apple-photos -- -D warnings
+          cargo test --features apple-photos
+
   # Nothing else here compiles for a non-Apple target, and the tag-triggered
   # release.yml is the only thing that ever has. Its last green cross-platform
   # run was v0.1.6, 49 commits back, so a Linux break would surface at release

@@ -618,6 +618,7 @@ impl App {
         // A new photo needs its own source size. `on_exif_info` fills it and
         // re-fits if the metadata isn't cached yet.
         if self.want.as_deref() != Some(path.as_path()) {
+            self.retry_download(&path);
             self.source_size = self.exif_cache.get(&path).and_then(|m| m.source_size);
             self.clear_group_picks();
         }
@@ -835,6 +836,9 @@ impl App {
         self.mode = ViewMode::Loupe;
         self.develop_open = true;
         self.compare = false;
+        if let Some(path) = self.selected_path() {
+            self.retry_download(&path);
+        }
         self.load_selected();
         if compare {
             self.click_rail(super::RailItem::GroupCompare);
@@ -889,7 +893,8 @@ impl App {
             ViewMode::Grid => self.info_open(),
         };
         let path = self.selected_path().filter(|_| shown)?;
-        (!self.exif_cache.contains_key(&path)).then_some(path)
+        let read = self.exif_cache.contains_key(&path) || crate::apple_photos::is_stub(&path);
+        (!read).then_some(path)
     }
 
     /// The folder tree. The Loupe gives its width to the photo.

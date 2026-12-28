@@ -359,7 +359,8 @@ fn current_key(photo: &Path) -> Option<u64> {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0);
-    Some(cache_key(mtime_ms, meta.len()))
+    let len = crate::apple_photos::cache_len(photo, meta.len());
+    Some(cache_key(mtime_ms, len))
 }
 
 /// On-disk thumbnail cache in `<photo dir>/.lightphotos/`. It lives beside
@@ -419,9 +420,20 @@ impl ThumbCache {
         // Entries last as long as the photo, so a tiny embedded preview must
         // not become one.
         // ImageIO's decode, not the Loupe's: a cache entry is 8-bit sRGB.
-        let (img, _) = decode_speed(path, THUMB_PX, |p, px| {
-            decode_at_size(p, px, EmbeddedPreview::Never)
-        })?;
+        #[cfg(all(target_os = "macos", feature = "apple-photos"))]
+        let stub = crate::apple_photos::is_stub(path)
+            .then(|| crate::apple_photos::thumbnail(path, THUMB_PX));
+        #[cfg(not(all(target_os = "macos", feature = "apple-photos")))]
+        let stub: Option<Result<DecodedImage, String>> = None;
+        let img = match stub {
+            Some(img) => img?,
+            None => {
+                decode_speed(path, THUMB_PX, |p, px| {
+                    decode_at_size(p, px, EmbeddedPreview::Never)
+                })?
+                .0
+            }
+        };
         // A RAW developed off macOS is half float. The Grid uploads
         // thumbnails as sRGB8 and the entry is a JPEG, so both get the sRGB
         // the Loupe would show.

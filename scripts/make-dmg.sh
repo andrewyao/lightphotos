@@ -48,12 +48,17 @@ trap cleanup EXIT
 export MACOSX_DEPLOYMENT_TARGET=11.0
 rustup target add "$TARGET"
 echo "==> Building release binaries for $TARGET"
-cargo build --release --bin "$BIN_NAME" --bin "$MCP_NAME" --target "$TARGET" --manifest-path "$ROOT/Cargo.toml"
+cargo build --release --features apple-photos --bin "$BIN_NAME" --bin "$MCP_NAME" --target "$TARGET" --manifest-path "$ROOT/Cargo.toml"
 
 APP="$STAGE/LightPhotos.app"
 echo "==> Assembling LightPhotos.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$ROOT/Info.plist" "$APP/Contents/Info.plist"
+# macOS kills an app that asks for Apple Photos without this text. It stays out
+# of the shared Info.plist because the App Store build doesn't ask.
+plutil -replace NSPhotoLibraryUsageDescription -string \
+  "LightPhotos shows the photos in your Apple Photos library. It changes the library only when you send or delete photos." \
+  "$APP/Contents/Info.plist"
 for bin in "$BIN_NAME" "$MCP_NAME"; do
   cp "$ROOT/target/$TARGET/release/$bin" "$APP/Contents/MacOS/$bin"
   chmod +x "$APP/Contents/MacOS/$bin"
@@ -71,7 +76,8 @@ cp "$ROOT/LICENSE-MIT" "$ROOT/LICENSE-APACHE" "$ROOT/THIRD-PARTY-LICENSES.txt" "
 if [[ -n "$IDENTITY" ]]; then
   echo "==> Signing LightPhotos.app as $IDENTITY"
   codesign --force --options runtime --timestamp --sign "$IDENTITY" "$APP/Contents/MacOS/$MCP_NAME"
-  codesign --force --options runtime --timestamp --sign "$IDENTITY" "$APP"
+  # The hardened runtime refuses Apple Photos without this entitlement.
+  codesign --force --options runtime --timestamp --entitlements "$ROOT/packaging/dmg.entitlements" --sign "$IDENTITY" "$APP"
 else
   echo "==> Ad-hoc signing LightPhotos.app (MACOS_SIGN_IDENTITY unset)"
   codesign --force --sign - "$APP/Contents/MacOS/$MCP_NAME"

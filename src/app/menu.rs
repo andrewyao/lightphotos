@@ -28,7 +28,9 @@ impl App {
             Undo => typing || self.undo_available(),
             Redo => typing || self.redo_available(),
             Settings => matches!(blocker, None | Some(Blocker::Settings)),
-            NewCatalog | OpenCatalog | OpenFolder | Export | KeyboardShortcuts => free,
+            NewCatalog | OpenCatalog | OpenFolder | ApplePhotos | Export | KeyboardShortcuts => {
+                free
+            }
             Crop => free && rw,
             CompareStack => {
                 let on_stack = if loupe {
@@ -46,6 +48,7 @@ impl App {
             GroupBursts => free && rw && self.group_bursts_available(),
             Ungroup => free && rw && self.selection_has_group(),
             DeleteGroup => free && rw && self.selection_has_group() && self.delete_available(),
+            SendToPhotos => free && selected > 0 && self.send_to_photos_offered(),
             CopySettings => free && selected == 1,
             PasteSettings => free && rw && selected > 0 && self.has_copied_settings(),
             InfoPanel => free && matches!(self.mode, ViewMode::Grid | ViewMode::Loupe),
@@ -85,6 +88,8 @@ impl App {
                 MenuCommand::AutoToneSelection => self.request_bulk(ui::BulkKind::AutoTone),
                 MenuCommand::ScorePhotos => self.score_selection(),
                 MenuCommand::GroupBursts => self.group_bursts(),
+                MenuCommand::SendToPhotos => self.request_bulk(ui::BulkKind::SendToPhotos),
+                MenuCommand::ApplePhotos => self.open_apple_photos(),
                 MenuCommand::NewCatalog => self.new_catalog_dialog(),
                 MenuCommand::OpenCatalog => self.open_catalog_dialog(),
                 _ => {}

@@ -114,6 +114,8 @@ impl App {
                 !self.faces.quality.contains_key(p)
                     && !self.faces.pending.contains(p)
                     && !self.faces.failed.contains(p)
+                    // A background scan must not download the folder.
+                    && !crate::apple_photos::is_stub(p)
             })
             .collect()
     }

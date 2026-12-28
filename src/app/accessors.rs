@@ -495,7 +495,7 @@ impl App {
     pub(crate) fn cell_label(&self, pos: usize) -> Option<String> {
         let idx = *self.visible.get(pos)?;
         let path = self.playlist.as_ref()?.entry(idx)?;
-        Some(path.file_name()?.to_string_lossy().into_owned())
+        crate::apple_photos::display_name(path)
     }
 
     /// Whether the thumbnail for the visible cell at `pos` failed to decode

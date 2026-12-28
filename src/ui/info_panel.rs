@@ -32,7 +32,7 @@ fn info_groups(
     stored: Option<&GeoTag>,
 ) -> Vec<InfoGroup> {
     let t = t();
-    let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
+    let name = crate::apple_photos::display_name(path);
     let m = |f: fn(&ImageMetadata) -> Option<String>| meta.and_then(f);
     let (gps, source, clock) = match meta.and_then(|m| m.gps) {
         Some(gps) => (Some(gps), None, None),

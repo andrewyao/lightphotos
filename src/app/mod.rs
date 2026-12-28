@@ -688,6 +688,7 @@ pub(crate) struct App {
     /// Camera and exposure metadata for the info panel. Memory only, read from
     /// the file as each image is shown.
     exif_cache: HashMap<PathBuf, image_decode::ImageMetadata>,
+    apple_photos: apple_photos::ApplePhotos,
 
     /// True pixel size (display orientation) of the photo in `want`. All loupe
     /// zoom, pan, and crop math uses this, not the uploaded texture's size, so
@@ -809,6 +810,7 @@ pub(crate) struct App {
 mod accessors;
 mod adjust;
 mod agent;
+pub(crate) mod apple_photos;
 mod autotone;
 mod bulk_delete;
 mod bursts;
@@ -820,6 +822,8 @@ mod control;
 mod coverage;
 mod crop;
 mod folder_store;
+#[cfg(all(target_os = "macos", feature = "apple-photos"))]
+mod photos_send;
 pub(crate) use accessors::FlagCoverage;
 pub(crate) use crop::{CropAspect, CropOrientation, CropOverlay};
 pub(crate) use folder_store::flag_name;
@@ -1088,6 +1092,7 @@ impl App {
             crop: crop::CropState::default(),
             compare: false,
             exif_cache: HashMap::new(),
+            apple_photos: Default::default(),
             source_size: None,
             pending_confirm: None,
             copied_settings: None,
@@ -1487,6 +1492,7 @@ impl App {
     /// `load_folder` for an already-built playlist. The web build builds its
     /// playlist from directory handles, since it can't call `read_dir`.
     fn load_playlist(&mut self, playlist: Playlist, dir: PathBuf) {
+        self.sync_apple_photos_month(&dir);
         #[cfg(target_arch = "wasm32")]
         crate::web::analytics::folder_opened(
             playlist.entries().len(),
@@ -1882,6 +1888,8 @@ impl App {
                 }
                 ui::UiAction::RemoveFolder(p) => self.remove_root(&p),
                 ui::UiAction::PickFolder => self.open_folder_picker(),
+                ui::UiAction::OpenApplePhotos => self.open_apple_photos(),
+                ui::UiAction::SetSendFavorites(on) => self.set_send_favorites(on),
                 #[cfg(target_arch = "wasm32")]
                 ui::UiAction::OpenSamples => self.request_samples(),
                 ui::UiAction::EnterGrid => self.enter_grid(),

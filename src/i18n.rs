@@ -301,6 +301,92 @@ pub struct Strings {
     // Header and landing page.
     pub open_folder: &'static str,
     pub open_folder_tip: &'static str,
+    /// The button that opens the Apple Photos library.
+    pub apple_photos: &'static str,
+    pub apple_photos_tip: &'static str,
+    #[cfg_attr(
+        not(all(target_os = "macos", feature = "apple-photos")),
+        allow(dead_code, reason = "only that build opens Apple Photos")
+    )]
+    pub apple_photos_opening: &'static str,
+    #[cfg_attr(
+        not(all(target_os = "macos", feature = "apple-photos")),
+        allow(dead_code, reason = "only that build opens Apple Photos")
+    )]
+    pub apple_photos_denied: &'static str,
+    #[cfg_attr(
+        not(all(target_os = "macos", feature = "apple-photos")),
+        allow(dead_code, reason = "only that build opens Apple Photos")
+    )]
+    pub apple_photos_restricted: &'static str,
+    /// Takes why.
+    #[cfg_attr(
+        not(all(target_os = "macos", feature = "apple-photos")),
+        allow(dead_code, reason = "only that build opens Apple Photos")
+    )]
+    pub apple_photos_failed: fn(&str) -> String,
+    /// While the photo in the Loupe downloads from iCloud.
+    pub photo_downloading: &'static str,
+    /// Takes why.
+    pub photo_download_failed: fn(&str) -> String,
+    /// Why Export is off for an Apple Photos photo with no folder chosen.
+    pub export_needs_folder: &'static str,
+    // The Send to Apple Photos dialog and its results.
+    #[cfg_attr(
+        not(all(target_os = "macos", feature = "apple-photos")),
+        allow(dead_code, reason = "only that build sends to Apple Photos")
+    )]
+    pub send_to_photos: &'static str,
+    #[cfg_attr(
+        not(all(target_os = "macos", feature = "apple-photos")),
+        allow(dead_code, reason = "only that build sends to Apple Photos")
+    )]
+    pub send: &'static str,
+    #[cfg_attr(
+        not(all(target_os = "macos", feature = "apple-photos")),
+        allow(dead_code, reason = "only that build sends to Apple Photos")
+    )]
+    pub confirm_send: fn(usize) -> String,
+    #[cfg_attr(
+        not(all(target_os = "macos", feature = "apple-photos")),
+        allow(dead_code, reason = "only that build sends to Apple Photos")
+    )]
+    pub send_checking: &'static str,
+    #[cfg_attr(
+        not(all(target_os = "macos", feature = "apple-photos")),
+        allow(dead_code, reason = "only that build sends to Apple Photos")
+    )]
+    pub send_replaces: fn(usize) -> String,
+    #[cfg_attr(
+        not(all(target_os = "macos", feature = "apple-photos")),
+        allow(dead_code, reason = "only that build sends to Apple Photos")
+    )]
+    pub send_favorites: fn(usize) -> String,
+    #[cfg_attr(
+        not(all(target_os = "macos", feature = "apple-photos")),
+        allow(dead_code, reason = "only that build sends to Apple Photos")
+    )]
+    pub send_nothing: &'static str,
+    #[cfg_attr(
+        not(all(target_os = "macos", feature = "apple-photos")),
+        allow(dead_code, reason = "only that build sends to Apple Photos")
+    )]
+    pub sending_to_photos: &'static str,
+    #[cfg_attr(
+        not(all(target_os = "macos", feature = "apple-photos")),
+        allow(dead_code, reason = "only that build sends to Apple Photos")
+    )]
+    pub sent_to_photos: fn(usize) -> String,
+    #[cfg_attr(
+        not(all(target_os = "macos", feature = "apple-photos")),
+        allow(dead_code, reason = "only that build sends to Apple Photos")
+    )]
+    pub sent_partial: fn(usize, usize, &str) -> String,
+    #[cfg_attr(
+        not(all(target_os = "macos", feature = "apple-photos")),
+        allow(dead_code, reason = "only that build sends to Apple Photos")
+    )]
+    pub send_failed: fn(&str) -> String,
     pub back_to_grid_tip: &'static str,
     pub fullscreen_tip: &'static str,
     pub slideshow_menu_tip: &'static str,
@@ -1117,7 +1203,13 @@ pub struct MenuStrings {
     pub new_catalog: &'static str,
     pub open_catalog: &'static str,
     pub open_folder: &'static str,
+    #[cfg_attr(
+        not(target_os = "macos"),
+        allow(dead_code, reason = "only macOS has Apple Photos")
+    )]
+    pub apple_photos: &'static str,
     pub export: &'static str,
+    pub send_to_photos: &'static str,
     pub edit: &'static str,
     pub undo: &'static str,
     pub redo: &'static str,

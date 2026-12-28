@@ -169,6 +169,12 @@ impl Exports {
     }
 }
 
+/// `src` under the name the user knows it by.
+fn named(src: &Path) -> PathBuf {
+    crate::apple_photos::display_name(src)
+        .map_or_else(|| src.to_path_buf(), |name| src.with_file_name(name))
+}
+
 impl App {
     pub(crate) fn export_form_open(&self) -> bool {
         self.exports.form_open
@@ -177,7 +183,11 @@ impl App {
     /// Starts the export workers. The window's setup calls it, so a test's App
     /// has none.
     pub(crate) fn start_exporter(&mut self) {
-        self.exports.exporter = Some(Exporter::new());
+        #[cfg(not(target_arch = "wasm32"))]
+        let exporter = Exporter::with_prepare(crate::apple_photos::ensure_local);
+        #[cfg(target_arch = "wasm32")]
+        let exporter = Exporter::new();
+        self.exports.exporter = Some(exporter);
     }
 
     /// Exports finished since the last call.
@@ -191,7 +201,7 @@ impl App {
 
     /// Whether an export batch is running.
     pub(crate) fn export_running(&self) -> bool {
-        self.exports.progress.is_some()
+        self.exports.progress.is_some() || self.sending_to_photos()
     }
 
     /// Whether a batch or the album add that ends it is still running. The
@@ -201,7 +211,7 @@ impl App {
         let adding_to_album = self.exports.album_add.is_some();
         #[cfg(target_arch = "wasm32")]
         let adding_to_album = false;
-        self.exports.progress.is_some() || adding_to_album
+        self.export_running() || adding_to_album
     }
 
     pub(crate) fn export_settings(&self) -> &ExportSettings {
@@ -245,7 +255,7 @@ impl App {
     pub(crate) fn export_example_name(&self) -> Option<String> {
         let path = self.selected_path()?;
         let settings = &self.exports.settings;
-        let stem = settings.naming.stem(&path, 1, self.action_count());
+        let stem = settings.naming.stem(&named(&path), 1, self.action_count());
         Some(format!("{stem}.{}", settings.output().format.extension()))
     }
 
@@ -296,6 +306,17 @@ impl App {
         // nothing. One that failed exports as nothing too, but on purpose.
         if any_pending() {
             return Some(t.export_masks_detecting);
+        }
+        // The usual Exports folder beside the photos would be inside the
+        // app's own settings folder, where nobody would find it.
+        if matches!(
+            self.exports.settings.target,
+            crate::export::ExportTarget::Folder(_)
+        ) && self
+            .export_folder()
+            .is_some_and(|dir| crate::apple_photos::in_mirror(&dir))
+        {
+            return Some(t.export_needs_folder);
         }
         #[cfg(not(target_arch = "wasm32"))]
         if self.exports.settings.target == ExportTarget::Immich
@@ -692,22 +713,18 @@ impl App {
     /// Queue `paths` for background export to wherever the form points.
     /// Returns at once; `on_export_outcomes` reports progress. The caller has
     /// checked `export_blocker`.
+    /// Queue one photo with the edits it has now.
     #[cfg(not(target_arch = "wasm32"))]
-    /// Starts the batch. With `confine` (an agent's export), a folder
-    /// export's folder must be inside it: checked before the folder is made,
-    /// on its deepest part that exists, and again once it is made.
-    pub(super) fn start_export(
-        &mut self,
-        paths: Vec<PathBuf>,
-        confine: Option<&ExportConfine>,
-    ) -> Result<(), String> {
+    pub(super) fn submit_export(
+        &self,
+        src: PathBuf,
+        dest: ExportDest,
+        output: crate::export::Output,
+    ) {
         let Some(exporter) = self.exports.exporter.as_ref() else {
-            return Ok(());
+            return;
         };
-        let settings = &self.exports.settings;
-        let output = settings.output();
-        let ext = output.format.extension();
-        let job = |src: PathBuf, dest: ExportDest| ExportJob {
+        let job = ExportJob {
             adj: self.edits.get(&src).copied().unwrap_or_default(),
             touchups: self.touchups.get(&src).cloned().unwrap_or_default(),
             // The worker reads the coverage itself; the blocker held the
@@ -732,8 +749,26 @@ impl App {
                 .and_then(crate::geotag::GeoTag::gps),
             src,
             dest,
-            output: output.clone(),
+            output,
         };
+        exporter.submit(job);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    /// Starts the batch. With `confine` (an agent's export), a folder
+    /// export's folder must be inside it: checked before the folder is made,
+    /// on its deepest part that exists, and again once it is made.
+    pub(super) fn start_export(
+        &mut self,
+        paths: Vec<PathBuf>,
+        confine: Option<&ExportConfine>,
+    ) -> Result<(), String> {
+        if self.exports.exporter.is_none() {
+            return Ok(());
+        }
+        let settings = &self.exports.settings;
+        let output = settings.output();
+        let ext = output.format.extension();
 
         let total = paths.len();
         match &settings.target {
@@ -758,9 +793,9 @@ impl App {
                 // sources apart.
                 let mut taken = paths::TakenNames::default();
                 for (seq, src) in paths.into_iter().enumerate() {
-                    let stem = settings.naming.stem(&src, seq + 1, total);
+                    let stem = settings.naming.stem(&named(&src), seq + 1, total);
                     let dest = paths::export_target(&stem, ext, &dir, &mut taken);
-                    exporter.submit(job(src, ExportDest::Folder(dest)));
+                    self.submit_export(src, ExportDest::Folder(dest), output.clone());
                 }
             }
             ExportTarget::Immich => {
@@ -768,13 +803,13 @@ impl App {
                     return Ok(());
                 };
                 for (seq, src) in paths.into_iter().enumerate() {
-                    let stem = settings.naming.stem(&src, seq + 1, total);
+                    let stem = settings.naming.stem(&named(&src), seq + 1, total);
                     let dest = ExportDest::Immich {
                         server: Arc::clone(server),
                         filename: format!("{stem}.{ext}"),
                         stars: self.rating_of(&src),
                     };
-                    exporter.submit(job(src, dest));
+                    self.submit_export(src, dest, output.clone());
                 }
             }
         }
@@ -816,6 +851,10 @@ impl App {
     /// Add finished exports to the progress toast. After the last one, show a
     /// summary and clear `export_progress`.
     pub(crate) fn on_export_outcomes(&mut self, outcomes: Vec<ExportOutcome>) {
+        if self.sending_to_photos() {
+            self.on_versions_rendered(outcomes);
+            return;
+        }
         let Some(mut prog) = self.exports.progress.take() else {
             return;
         };

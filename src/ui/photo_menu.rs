@@ -217,6 +217,10 @@ fn photo_menu(ui: &mut egui::Ui, app: &App, cell: Option<usize>, out: &mut Frame
     if ui.button(m.export).clicked() {
         out.actions.push(UiAction::ToggleExportForm);
     }
+    if app.send_to_photos_offered() && ui.button(m.send_to_photos).clicked() {
+        out.actions
+            .push(UiAction::RequestBulk(BulkKind::SendToPhotos));
+    }
     ui.separator();
 
     let danger = super::theme::colors(ui.ctx()).danger;

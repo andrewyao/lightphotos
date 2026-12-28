@@ -41,6 +41,7 @@ pub struct ScoreOutcome {
 /// Decode a preview, bake the edits in, and score the result.
 #[hotpath::measure]
 pub fn score_photo(req: &ScoreRequest) -> Result<QualityScore, String> {
+    crate::apple_photos::ensure_local(&req.path)?;
     let img = preview(&req.path)?;
     // Grain and Vignette are looks, not faults: grain would score as noise.
     // Sharpening would score as focus the camera never had.
