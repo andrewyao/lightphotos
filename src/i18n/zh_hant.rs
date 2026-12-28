@@ -845,7 +845,7 @@ pub static ZH_HANT: Strings = Strings {
     not_now: "以後再說",
     search_model_title: "下載搜尋模型？",
     search_model_body: |mb| format!("有了這個模型，你可以用自己的話描述照片，例如「沙灘上的狗」。模型在這台電腦上執行，只需下載一次，大小為 {mb} MB。你的照片不會離開這台電腦。"),
-    search_model_auto: "之後，此目錄中的所有檔案夾會在你不操作時建立索引。",
+    search_ask_auto: "之後，此目錄中的所有檔案夾會在你不操作時建立索引。",
     download: "下載",
     downloading_search_model: |done, total| format!("正在下載搜尋模型 {done}/{total} MB…"),
     model_download_failed: "無法下載搜尋模型",

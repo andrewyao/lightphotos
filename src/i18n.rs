@@ -1048,7 +1048,7 @@ pub struct Strings {
     pub not_now: &'static str,
     pub search_model_title: &'static str,
     pub search_model_body: fn(u64) -> String,
-    pub search_model_auto: &'static str,
+    pub search_ask_auto: &'static str,
     pub download: &'static str,
     pub downloading_search_model: fn(u64, u64) -> String,
     pub model_download_failed: &'static str,

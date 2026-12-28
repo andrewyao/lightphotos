@@ -862,7 +862,7 @@ pub static JA: Strings = Strings {
     not_now: "今はしない",
     search_model_title: "検索モデルをダウンロードしますか？",
     search_model_body: |mb| format!("このモデルがあると、「浜辺の犬」のように自分の言葉で写真を探せます。モデルはこのコンピュータ上で動作します。ダウンロードは一度だけで、サイズは {mb} MB です。写真がこのコンピュータの外に出ることはありません。"),
-    search_model_auto: "その後、このカタログのすべてのフォルダを、操作していない間にインデックスします。",
+    search_ask_auto: "その後、このカタログのすべてのフォルダを、操作していない間にインデックスします。",
     download: "ダウンロード",
     downloading_search_model: |done, total| format!("検索モデルをダウンロード中 {done}/{total} MB…"),
     model_download_failed: "検索モデルをダウンロードできませんでした",

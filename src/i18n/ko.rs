@@ -846,7 +846,7 @@ pub static KO: Strings = Strings {
     not_now: "나중에",
     search_model_title: "검색 모델을 다운로드할까요?",
     search_model_body: |mb| format!("이 모델이 있으면 “해변의 개”처럼 원하는 말로 사진을 찾을 수 있어요. 모델은 이 컴퓨터에서 실행되고, {mb} MB를 한 번만 다운로드하면 돼요. 사진은 이 컴퓨터 밖으로 나가지 않아요."),
-    search_model_auto: "그런 다음 작업하지 않는 동안 이 카탈로그의 모든 폴더를 색인해요.",
+    search_ask_auto: "그런 다음 작업하지 않는 동안 이 카탈로그의 모든 폴더를 색인해요.",
     download: "다운로드",
     downloading_search_model: |done, total| format!("검색 모델 다운로드 중 {done}/{total} MB…"),
     model_download_failed: "검색 모델을 다운로드할 수 없어요",

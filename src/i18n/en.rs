@@ -868,7 +868,7 @@ pub static EN: Strings = Strings {
     not_now: "Not Now",
     search_model_title: "Download the search model?",
     search_model_body: |mb| format!("With this model you can describe a photo in your own words, such as “a dog on a beach”. It runs on this computer and is a one-time {mb} MB download. Your photos never leave this computer."),
-    search_model_auto: "All folders in this catalog are then indexed while you are not working.",
+    search_ask_auto: "All folders in this catalog are then indexed while you are not working.",
     download: "Download",
     downloading_search_model: |done, total| format!("Downloading the search model {done}/{total} MB…"),
     model_download_failed: "The search model could not be downloaded",

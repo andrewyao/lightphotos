@@ -75,4 +75,17 @@ mod tests {
         assert!(labels.iter().all(|(_, c)| (KEPT..=1.0).contains(c)));
         assert!(classify(&image(&pixels[..100])).is_err());
     }
+
+    #[test]
+    fn a_tiny_or_very_thin_photo_is_no_error() {
+        for (width, height) in [(1, 1), (512, 1), (1, 512), (2, 2)] {
+            let pixels = vec![128; (width * height * 4) as usize];
+            let image = Rgba8 {
+                width,
+                height,
+                pixels: &pixels,
+            };
+            assert!(classify(&image).is_ok(), "{width}x{height}");
+        }
+    }
 }

@@ -149,15 +149,15 @@ pub(super) fn search_question_modal(ui: &egui::Ui, app: &App, out: &mut FrameOut
             SearchQuestion::TurnOn => {
                 form::title(ui, t.search_ask_title);
                 ui.label(t.search_ask_body);
+                if app.auto_index_on() {
+                    ui.label(t.search_ask_auto);
+                }
                 form::hint(ui, t.search_ask_later);
             }
             SearchQuestion::DownloadModel => {
                 let mb = crate::search::models::SIGLIP2.download_bytes() / 1_000_000;
                 form::title(ui, t.search_model_title);
                 ui.label((t.search_model_body)(mb));
-                if app.auto_index_on() {
-                    ui.label(t.search_model_auto);
-                }
                 if let Some(without) = super::search::without_model(app) {
                     form::hint(ui, without);
                 }

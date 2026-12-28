@@ -838,7 +838,7 @@ pub static ZH_HANS: Strings = Strings {
     not_now: "以后再说",
     search_model_title: "下载搜索模型？",
     search_model_body: |mb| format!("有了这个模型，你可以用自己的话描述照片，例如“沙滩上的狗”。模型在这台电脑上运行，只需下载一次，大小为 {mb} MB。你的照片不会离开这台电脑。"),
-    search_model_auto: "之后，此目录中的所有文件夹会在你不操作时建立索引。",
+    search_ask_auto: "之后，此目录中的所有文件夹会在你不操作时建立索引。",
     download: "下载",
     downloading_search_model: |done, total| format!("正在下载搜索模型 {done}/{total} MB…"),
     model_download_failed: "无法下载搜索模型",

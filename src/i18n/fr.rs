@@ -995,7 +995,7 @@ pub static FR: Strings = Strings {
     not_now: "Pas maintenant",
     search_model_title: "Télécharger le modèle de recherche ?",
     search_model_body: |mb| format!("Avec ce modèle, vous pouvez décrire une photo avec vos propres mots, par exemple « un chien sur une plage ». Il fonctionne sur cet ordinateur et se télécharge une seule fois ({mb} Mo). Vos photos ne quittent jamais cet ordinateur."),
-    search_model_auto: "Tous les dossiers de ce catalogue sont ensuite indexés quand vous ne travaillez pas.",
+    search_ask_auto: "Tous les dossiers de ce catalogue sont ensuite indexés quand vous ne travaillez pas.",
     download: "Télécharger",
     downloading_search_model: |done, total| format!("Téléchargement du modèle de recherche {done}/{total} Mo…"),
     model_download_failed: "Impossible de télécharger le modèle de recherche",

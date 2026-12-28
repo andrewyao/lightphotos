@@ -675,7 +675,12 @@ mod tests {
             std::thread::sleep(Duration::from_millis(2));
         }
         let status = app.auto_index_status();
-        assert_eq!((status.total, status.left), (3, 3));
+        // Off macOS a photo lacks nothing until the model is here.
+        let lacking = LABELS_OFFERED || crate::app::search::model_ready();
+        assert_eq!(
+            (status.total, status.left),
+            (3, if lacking { 3 } else { 0 })
+        );
         app.auto_index.in_flight.insert(dir.join("0.jpg"));
         assert!(!app.batch_running());
         app.catalog.remove_folder(&dir);
