@@ -491,8 +491,11 @@ flowchart LR
   the original only while the Loupe is open.
 - Cache keys use a length of 0 for a mirror file, so a thumbnail stays valid
   after a download and after an eviction.
-- At launch, the least recently used originals become stubs again if all of
-  them use more than 20 GB.
+- Photos keeps a copy of each original that it downloads. On the same disk, the
+  file in the mirror is an APFS clone of that copy and uses no more space.
+- At launch and during downloads, the least recently used originals become stubs
+  again if all of them use more than 1 GB. An original used in the last
+  5 minutes stays.
 - If a photo leaves Photos, its file goes but its sidecar stays. The edits come
   back if the photo comes back.
 - LightPhotos changes the library only through Send to Apple Photos and through

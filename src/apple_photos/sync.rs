@@ -5,16 +5,25 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex, PoisonError};
+use std::time::Duration;
 
 pub(crate) use super::kit::Access;
 use super::mirror::{self, Photo};
 use super::{is_stub, kit, root};
 use crate::decode::image_decode::DecodedImage;
 
-/// The most the downloaded originals may take. The least recently used go
-/// first; Photos can send them again.
-const MAX_ORIGINALS_BYTES: u64 = 20 * 1024 * 1024 * 1024;
+/// The most the downloaded originals may take: a few hundred photos to step
+/// back through. The least recently used go first; Photos can send them again.
+/// Photos keeps an original it downloads too. On one disk the file here is a
+/// clone of that, so it takes space of its own only once Photos drops its.
+const MAX_ORIGINALS_BYTES: u64 = 1024 * 1024 * 1024;
+/// Downloading this much more looks for originals to remove.
+const EVICT_EVERY_BYTES: u64 = MAX_ORIGINALS_BYTES / 4;
+/// An original used this recently stays, whatever the cap: an export or a
+/// scoring run may still have to read it.
+const IN_USE: Duration = Duration::from_secs(5 * 60);
 
 const NO_ROOT: &str = "there is no settings folder to keep Apple Photos in";
 const NOT_LISTED: &str = "this photo is no longer in Apple Photos";
@@ -115,6 +124,7 @@ pub(crate) fn ensure_local(path: &Path) -> Result<(), String> {
     }
 
     if !is_stub(path) {
+        touch(path);
         return Ok(());
     }
     let mut busy = BUSY.lock().unwrap_or_else(PoisonError::into_inner);
@@ -128,16 +138,33 @@ pub(crate) fn ensure_local(path: &Path) -> Result<(), String> {
         return Ok(());
     }
     let id = mirror::id_of(path).ok_or(NOT_LISTED)?;
-    mirror::fill(path, |part| kit::download(&id, part))
+    mirror::fill(path, |part| kit::download(&id, part))?;
+    touch(path);
+    static SINCE: AtomicU64 = AtomicU64::new(0);
+    let len = std::fs::metadata(path).map_or(0, |m| m.len());
+    if SINCE.fetch_add(len, Ordering::Relaxed).saturating_add(len) >= EVICT_EVERY_BYTES {
+        SINCE.store(0, Ordering::Relaxed);
+        evict();
+    }
+    Ok(())
 }
 
-/// Keeps the originals under their cap. Call at launch, before a folder
-/// opens.
+/// Notes that the original at `path` is in use, so [`evict`] takes others
+/// first.
+pub(crate) fn touch(path: &Path) {
+    if super::in_mirror(path) && !is_stub(path) {
+        mirror::touch(path);
+    }
+}
+
+/// Keeps the originals under their cap: at launch, and as downloads land.
 pub(crate) fn evict() {
     let Some(root) = root().filter(|r| r.is_dir()) else {
         return;
     };
-    let turned = mirror::evict_to(root, MAX_ORIGINALS_BYTES);
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
+    let turned = mirror::evict_to(root, MAX_ORIGINALS_BYTES, IN_USE);
     if turned > 0 {
         eprintln!("[apple-photos] removed {turned} downloaded originals");
     }
@@ -147,7 +174,7 @@ pub(crate) fn evict() {
 #[cfg(test)]
 pub(crate) fn evict_all() {
     if let Some(root) = root() {
-        mirror::evict_to(root, 0);
+        mirror::evict_to(root, 0, Duration::ZERO);
     }
 }
 

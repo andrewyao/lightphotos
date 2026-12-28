@@ -323,6 +323,8 @@ impl App {
     /// try.
     pub(super) fn retry_download(&mut self, path: &Path) {
         self.apple_photos.failed.remove(path);
+        #[cfg(all(target_os = "macos", feature = "apple-photos"))]
+        photos::touch(path);
     }
 }
 

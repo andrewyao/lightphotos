@@ -7,7 +7,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use crate::decode::image_decode::is_image_extension;
 
@@ -289,6 +289,13 @@ fn place(file: &Path, taken: Option<SystemTime>) -> Result<bool, String> {
     }
 }
 
+/// Marks the original at `file` as used now. macOS doesn't on its own: it
+/// updates the access time only of a file changed since it was last read.
+pub(super) fn touch(file: &Path) {
+    let now = std::fs::FileTimes::new().set_accessed(SystemTime::now());
+    let _ = std::fs::File::open(file).and_then(|f| f.set_times(now));
+}
+
 fn set_modified(file: &Path, t: SystemTime) -> std::io::Result<()> {
     std::fs::File::options()
         .write(true)
@@ -327,9 +334,10 @@ pub(super) fn fill(
 }
 
 /// Turns the least recently used originals back into stubs until those left
-/// take at most `max_bytes`. Returns how many it turned. Also removes the
-/// partial downloads a crash left. Call before any folder opens.
-pub(super) fn evict_to(root: &Path, max_bytes: u64) -> usize {
+/// take at most `max_bytes`, but none used within `in_use`. Returns how many
+/// it turned.
+pub(super) fn evict_to(root: &Path, max_bytes: u64, in_use: Duration) -> usize {
+    let recent = SystemTime::now().checked_sub(in_use);
     let mut originals = Vec::new();
     let mut total = 0u64;
     for year in crate::navigation::list_subdirs(root) {
@@ -348,7 +356,11 @@ pub(super) fn evict_to(root: &Path, max_bytes: u64) -> usize {
                 let name = file.file_name();
                 let Some(name) = name.to_str() else { continue };
                 if let Some(rest) = name.strip_suffix(".tmp") {
-                    if index.contains_key(crate::paths::atomic_tmp_target(rest)) {
+                    // A partial download a crash left, not one under way.
+                    let old = file.metadata().and_then(|m| m.modified()).ok();
+                    if index.contains_key(crate::paths::atomic_tmp_target(rest))
+                        && old.zip(recent).is_some_and(|(m, r)| m <= r)
+                    {
                         let _ = std::fs::remove_file(file.path());
                     }
                     continue;
@@ -365,8 +377,8 @@ pub(super) fn evict_to(root: &Path, max_bytes: u64) -> usize {
     }
     originals.sort();
     let mut turned = 0;
-    for (_, len, path, taken) in originals {
-        if total <= max_bytes {
+    for (used, len, path, taken) in originals {
+        if total <= max_bytes || recent.is_none_or(|r| used > r) {
             break;
         }
         let emptied = crate::paths::write_atomic(&path, &[], None)
@@ -385,7 +397,6 @@ pub(super) fn evict_to(root: &Path, max_bytes: u64) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
 
     const A: &str = "A1B2C3D4-0000-0000-0000-000000000001/L0/001";
     const B: &str = "B1B2C3D4-0000-0000-0000-000000000002/L0/001";
@@ -555,7 +566,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         sync_files(&dir, &[photo(A, "a.jpg"), photo(B, "b.jpg")]).unwrap();
         let (a, b) = (dir.join("a_A1B2C3D4.jpg"), dir.join("b_B1B2C3D4.jpg"));
-        for (file, used) in [(&a, 2_000_000_000), (&b, 1_900_000_000)] {
+        for (file, used) in [(&a, 1_750_000_000), (&b, 1_740_000_000)] {
             std::fs::write(file, "12345").unwrap();
             let times = std::fs::FileTimes::new()
                 .set_accessed(at(used).unwrap())
@@ -570,11 +581,40 @@ mod tests {
         std::fs::write(dir.join("mine.jpg"), "1234567890").unwrap();
         std::fs::write(dir.join("a_A1B2C3D4.jpg.99-0.tmp"), "half").unwrap();
 
-        assert_eq!(evict_to(&root, 5), 1);
+        assert_eq!(evict_to(&root, 5, Duration::ZERO), 1);
         let meta = std::fs::metadata(&b).unwrap();
         assert_eq!((meta.len(), meta.modified().ok()), (0, at(1_700_000_000)));
         assert_eq!(std::fs::metadata(&a).unwrap().len(), 5);
         assert!(dir.join("mine.jpg").exists());
         assert!(!dir.join("a_A1B2C3D4.jpg.99-0.tmp").exists());
+    }
+
+    #[test]
+    fn eviction_spares_what_was_just_used() {
+        let root = temp("evict-in-use");
+        let dir = root.join("2024/2024-10");
+        std::fs::create_dir_all(&dir).unwrap();
+        const B: &str = "B1B2C3D4-0000-0000-0000-000000000002/L0/001";
+        sync_files(&dir, &[photo(A, "a.jpg"), photo(B, "b.jpg")]).unwrap();
+        let files: Vec<PathBuf> = month_index(&dir).into_keys().map(|n| dir.join(n)).collect();
+        for file in &files {
+            fill(file, |part| {
+                std::fs::write(part, [1; 9]).map_err(|e| e.to_string())
+            })
+            .unwrap();
+        }
+        let hour_ago = SystemTime::now() - Duration::from_secs(3600);
+        let times = std::fs::FileTimes::new().set_accessed(hour_ago);
+        for file in &files {
+            std::fs::File::open(file).unwrap().set_times(times).unwrap();
+        }
+        touch(&files[0]);
+        let part = PathBuf::from(format!("{}.1-0.tmp", files[1].display()));
+        std::fs::write(&part, [1]).unwrap();
+
+        assert_eq!(evict_to(&root, 0, Duration::from_secs(60)), 1);
+        let len = |f: &PathBuf| std::fs::metadata(f).unwrap().len();
+        assert_eq!((len(&files[0]), len(&files[1])), (9, 0));
+        assert!(part.exists(), "a download under way is left alone");
     }
 }
