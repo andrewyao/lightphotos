@@ -63,6 +63,8 @@ pub static EN: Strings = Strings {
     shown_preview_tip: "Showing a preview decode, below full resolution",
     shown_full_tip: "Showing full resolution",
     help_tip: "Keyboard shortcuts (?)",
+    feedback: "Feedback",
+    feedback_tip: "Say or type what is broken or missing. Opens lightphotos.app",
     metadata_title: "Metadata",
     info_tab_tip: "Photo metadata (I)",
     info_no_selection: "No photo selected",
@@ -1016,5 +1018,6 @@ pub static EN: Strings = Strings {
         zoom: "Zoom",
         help: "Help",
         keyboard_shortcuts: "Keyboard Shortcuts",
+        send_feedback: "Send Feedback…",
     },
 };

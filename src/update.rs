@@ -57,9 +57,13 @@ impl std::fmt::Display for Version {
     }
 }
 
-/// The downloads page in `lang`. The site's folder names are its own
-/// (`zh-cn`, `zh-tw`, and none for English), not the app's `Lang::code`.
 pub(crate) fn downloads_url(lang: Lang) -> String {
+    site_url(lang, "downloads")
+}
+
+/// The site's `page` in `lang`. The site's folder names are its own
+/// (`zh-cn`, `zh-tw`, and none for English), not the app's `Lang::code`.
+pub(crate) fn site_url(lang: Lang, page: &str) -> String {
     let folder = match lang {
         Lang::En => "",
         Lang::ZhHans => "zh-cn/",
@@ -69,7 +73,7 @@ pub(crate) fn downloads_url(lang: Lang) -> String {
         Lang::De => "de/",
         Lang::Fr => "fr/",
     };
-    format!("https://lightphotos.app/{folder}downloads")
+    format!("https://lightphotos.app/{folder}{page}")
 }
 
 #[cfg(not(target_arch = "wasm32"))]

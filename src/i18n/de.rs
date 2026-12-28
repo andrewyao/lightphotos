@@ -63,6 +63,8 @@ pub static DE: Strings = Strings {
     shown_preview_tip: "Zeigt eine Vorschau unterhalb der vollen Auflösung",
     shown_full_tip: "Zeigt die volle Auflösung",
     help_tip: "Tastaturkurzbefehle (?)",
+    feedback: "Feedback",
+    feedback_tip: "Sagen oder schreiben Sie, was nicht funktioniert oder fehlt. Öffnet lightphotos.app",
     metadata_title: "Metadaten",
     info_tab_tip: "Metadaten des Fotos (I)",
     info_no_selection: "Kein Foto ausgewählt",
@@ -1097,5 +1099,6 @@ pub static DE: Strings = Strings {
         zoom: "Zoomen",
         help: "Hilfe",
         keyboard_shortcuts: "Tastaturkurzbefehle",
+        send_feedback: "Feedback senden…",
     },
 };

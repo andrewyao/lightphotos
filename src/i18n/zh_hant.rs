@@ -63,6 +63,8 @@ pub static ZH_HANT: Strings = Strings {
     shown_preview_tip: "正在顯示預覽解碼，解析度低於完整解析度",
     shown_full_tip: "正在顯示完整解析度",
     help_tip: "鍵盤快速鍵 (?)",
+    feedback: "意見回饋",
+    feedback_tip: "錄音或打字，告訴我們哪裡有問題或缺少什麼。將開啟 lightphotos.app",
     metadata_title: "中繼資料",
     info_tab_tip: "照片中繼資料 (I)",
     info_no_selection: "未選取照片",
@@ -993,5 +995,6 @@ pub static ZH_HANT: Strings = Strings {
         zoom: "縮放",
         help: "輔助說明",
         keyboard_shortcuts: "鍵盤快速鍵",
+        send_feedback: "傳送意見回饋…",
     },
 };
