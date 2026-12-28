@@ -311,7 +311,7 @@ ravif = { version = "0.13", default-features = false, features = ["threading"] }
 # launched from one, so `--help`, `--profile` and diagnostics still print.
 # Threading lowers the scoring workers' priority (`jobs/score.rs`).
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_System_Console", "Win32_System_Threading"] }
+windows-sys = { version = "0.61", features = ["Win32_System_Console", "Win32_System_Power", "Win32_System_Threading"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 egui-winit = { version = "0.34", default-features = false, features = ["links"] }

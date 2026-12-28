@@ -40,7 +40,8 @@
 //! never `~/Pictures`. Pickers answer cancelled, except that each
 //! `--gps-pick <path>` is a file or folder the GPS-track picker answers
 //! with, and `--models-pick <dir>` is what the ComfyUI models-folder picker
-//! answers with. A GPX file that never downloads from iCloud is given up on after
+//! answers with. `--auto-index` indexes the catalog for search while a script
+//! waits, as a launch does. A GPX file that never downloads from iCloud is given up on after
 //! 8 s, inside `idle`'s 30.
 //!
 //! Keys cannot take the `WindowEvent::KeyboardInput` road: winit's `KeyEvent`
@@ -95,6 +96,9 @@ pub(crate) struct Args {
     gps_picks: Vec<PathBuf>,
     /// What the ComfyUI models-folder picker answers with.
     models_pick: Option<PathBuf>,
+    /// Index the catalog as a launch does. Off unless asked for, so a script
+    /// about something else doesn't load the search model.
+    auto_index: bool,
 }
 
 impl Args {
@@ -113,6 +117,7 @@ impl Args {
         let mut catalog_dir = None;
         let mut gps_picks = Vec::new();
         let mut models_pick = None;
+        let mut auto_index = false;
         let mut args = args.into_iter();
         while let Some(arg) = args.next() {
             match arg.as_str() {
@@ -130,6 +135,7 @@ impl Args {
                         args.next().ok_or("--gps-pick needs a file or folder")?,
                     ));
                 }
+                "--auto-index" => auto_index = true,
                 "--models-pick" => {
                     models_pick = Some(PathBuf::from(
                         args.next().ok_or("--models-pick needs a folder")?,
@@ -157,6 +163,7 @@ impl Args {
             catalog_dir: catalog_dir.map(PathBuf::from),
             gps_picks,
             models_pick,
+            auto_index,
         }))
     }
 }
@@ -566,8 +573,12 @@ pub(crate) fn run(args: Args) -> i32 {
             .map_or("the home page".into(), |t| t.display().to_string()),
         args.out_dir.display()
     );
+    let mut app = App::new(args.target);
+    if args.auto_index {
+        app.start_auto_index();
+    }
     let mut driver = Driver {
-        app: App::new(args.target),
+        app,
         steps: args.steps,
         out_dir: args.out_dir,
         size,

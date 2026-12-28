@@ -5,6 +5,8 @@
 pub(crate) mod cache_limits;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod index;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod library;
 pub(crate) mod loader;
 pub(crate) mod photo_job;
 #[cfg(not(target_arch = "wasm32"))]

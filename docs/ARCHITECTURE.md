@@ -1012,6 +1012,37 @@ candle, Metal on macOS, else CPU"]
     stale --> pool --> enc --> db
 ```
 
+The app also indexes all folders of the catalog with no command from the user
+(`app/auto_index.rs`).
+
+```mermaid
+flowchart LR
+    when["Launch, new catalog or folder list,
+folder opened, focus after 10 min"]
+    walk["Walk: 1 thread (jobs/library.rs)
+drops rows of deleted photos"]
+    back["Backlog
+the open folder first"]
+    may{"Conditions::pause"}
+    pool["IndexPool"]
+    when --> walk -->|"photos with no row, by folder"| back --> may -->|"none"| pool
+    may -->|"wait"| back
+```
+
+- It waits while the user works (5 s with no input), while the app has other
+  work, and on battery (`shell/power.rs`).
+- It is not in `batch_running`, because a batch holds the open undo step and
+  the `idle` of `--drive`. `auto_index_wake_at` wakes the frame loop.
+- `search.lock` in the catalog directory lets one window index at a time.
+- A photo that cannot be read gets a `failure` row. The app tries it again
+  only when its file changes.
+- A photo with no contents on this computer (iCloud Drive, OneDrive) is counted
+  and not read, because a read downloads it.
+- A root that is not mounted keeps its rows.
+- For Apple Photos the walk makes the files of each month, newest first. It
+  never asks for permission.
+- `--drive` indexes only with `--auto-index`.
+
 A search covers the open folder. It is one more filter of the Grid
 (`App::recompute_cells`), and it sets the order.
 
@@ -1073,6 +1104,9 @@ drops the answer of a replaced search"]
 | `search/vector.rs` | SigLIP2 image and query vectors through candle | Linux, macOS, Windows |
 | `search/store.rs` | The catalog's `search.sqlite` | Linux, macOS, Windows |
 | `jobs/index.rs` | The Index for Search worker | Linux, macOS, Windows |
+| `jobs/library.rs` | The walk that finds the catalog's photos with no index row | Linux, macOS, Windows |
+| `app/auto_index.rs` | Indexing the catalog while the user is not busy | Linux, macOS, Windows |
+| `shell/power.rs` | Whether the computer runs on its battery | Linux, macOS, Windows |
 | `jobs/query.rs` | The search worker: query vector, then ranking | Linux, macOS, Windows |
 | `jobs/thumbnail.rs` | Decode-at-size for both the Loupe's screen-fit preview and Grid thumbnails, plus the on-disk `.thumb.jpg` cache in `.lightphotos/` | macOS (ImageIO) + Linux/Windows (`kamadak-exif`/`rawler`); wasm32 keeps the same entry naming through `web/web_thumb_cache.rs` |
 | `decode/image_encode.rs` | JPEG write for export | macOS (ImageIO) / Linux/Windows (`mozjpeg-rs`) |

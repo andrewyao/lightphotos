@@ -460,6 +460,9 @@ pub(crate) struct App {
     /// download.
     #[cfg(not(target_arch = "wasm32"))]
     search: search::Search,
+    /// Indexing the whole catalog while the user is not busy.
+    #[cfg(not(target_arch = "wasm32"))]
+    auto_index: auto_index::AutoIndex,
     /// The export form, its settings and the exports it started.
     exports: export::Exports,
     /// The running version and the newest release known, for the update cue.
@@ -815,6 +818,8 @@ mod accessors;
 mod adjust;
 mod agent;
 pub(crate) mod apple_photos;
+#[cfg(not(target_arch = "wasm32"))]
+mod auto_index;
 mod autotone;
 mod bulk_delete;
 mod bursts;
@@ -896,6 +901,8 @@ mod web_catalog;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use web::browser_is_mac;
 
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use auto_index::Pause as AutoIndexPause;
 #[cfg(all(feature = "hotpath", not(target_arch = "wasm32")))]
 pub(crate) use thumbs::{grid_working_range, load_order, strip_working_range};
 
@@ -983,6 +990,8 @@ impl App {
             geotag: geotag::Geotag::new(),
             #[cfg(not(target_arch = "wasm32"))]
             search: search::Search::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            auto_index: auto_index::AutoIndex::default(),
             exports: export::Exports::new(),
             update: {
                 let mut update = crate::update::UpdateState::new();
@@ -1873,6 +1882,8 @@ impl App {
                 ui::UiAction::Search(text) => self.run_search(&text),
                 #[cfg(not(target_arch = "wasm32"))]
                 ui::UiAction::IndexUnindexed => self.index_unindexed(),
+                #[cfg(not(target_arch = "wasm32"))]
+                ui::UiAction::SetAutoIndex(on) => self.set_auto_index(on),
                 #[cfg(not(target_arch = "wasm32"))]
                 ui::UiAction::AnswerSearchModel(yes) => self.answer_search_model(yes),
                 #[cfg(not(target_arch = "wasm32"))]

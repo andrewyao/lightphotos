@@ -175,6 +175,9 @@ pub enum UiAction {
     /// Index the photos the search shown could not look at.
     #[cfg(not(target_arch = "wasm32"))]
     IndexUnindexed,
+    /// Settings: index the whole catalog without being asked.
+    #[cfg(not(target_arch = "wasm32"))]
+    SetAutoIndex(bool),
     /// The answer to the search model download question.
     #[cfg(not(target_arch = "wasm32"))]
     AnswerSearchModel(bool),

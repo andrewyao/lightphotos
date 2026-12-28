@@ -231,6 +231,17 @@ impl ApplicationHandler<UserEvent> for App {
         {
             self.request_web_paste(code);
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        match &event {
+            WindowEvent::MouseInput { .. }
+            | WindowEvent::MouseWheel { .. }
+            | WindowEvent::CursorMoved { .. }
+            | WindowEvent::PinchGesture { .. }
+            | WindowEvent::Touch(_)
+            | WindowEvent::Ime(_) => self.note_input(),
+            WindowEvent::Focused(true) => self.window_focused(),
+            _ => {}
+        }
         // egui sees each event first. Events it consumes skip the app.
         let consumed =
             if let (Some(window), Some(state)) = (self.window.clone(), self.egui_state.as_mut()) {
@@ -470,11 +481,16 @@ impl ApplicationHandler<UserEvent> for App {
         let comfy_at = self.comfy_wake_at();
         #[cfg(target_arch = "wasm32")]
         let comfy_at = None;
+        #[cfg(not(target_arch = "wasm32"))]
+        let index_at = self.auto_index_wake_at();
+        #[cfg(target_arch = "wasm32")]
+        let index_at = None;
         match poll_at
             .into_iter()
             .chain(self.repaint_at)
             .chain(slide_at)
             .chain(comfy_at)
+            .chain(index_at)
             .min()
         {
             Some(at) => event_loop.set_control_flow(ControlFlow::WaitUntil(at)),
@@ -485,6 +501,8 @@ impl ApplicationHandler<UserEvent> for App {
 
 impl App {
     pub(crate) fn key_input(&mut self, code: KeyCode, state: ElementState, egui_consumed: bool) {
+        #[cfg(not(target_arch = "wasm32"))]
+        self.note_input();
         if egui_consumed {
             let nav_key = state == ElementState::Pressed
                 && matches!(
@@ -696,6 +714,8 @@ impl App {
             } else {
                 None
             };
+        #[cfg(not(target_arch = "wasm32"))]
+        self.pump_auto_index(poll_ms.is_none());
         poll_ms.map(std::time::Duration::from_millis)
     }
 }
@@ -818,6 +838,7 @@ fn main() {
     i18n::init();
     jobs::loader::mark("event loop built; constructing App");
     let mut app = App::new(initial);
+    app.start_auto_index();
     jobs::loader::mark("App constructed; entering event loop");
     if let Err(e) = event_loop.run_app(&mut app) {
         eprintln!("[lightphotos] event loop failed: {e}");

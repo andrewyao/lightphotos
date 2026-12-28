@@ -13,7 +13,7 @@ use std::sync::Mutex;
 
 use crate::search::models::SIGLIP2;
 use crate::search::store::{ConfigId, SearchStore, StoreError};
-use crate::search::vector::{ImageEncoder, Rgba8};
+use crate::search::vector::{ImageEncoder, Rgba8, VectorError};
 use crate::worker_pool::WorkerPool;
 
 /// The decode size. The model sees 256 px, and a preview twice that leaves
@@ -30,11 +30,29 @@ pub struct IndexRequest {
 pub struct IndexOutcome {
     pub path: PathBuf,
     pub key: i64,
-    pub result: Result<Vec<f32>, String>,
+    pub result: Result<Vec<f32>, IndexError>,
+}
+
+/// Why a photo has no vector.
+#[derive(Debug)]
+pub enum IndexError {
+    /// The file can't be read as it is. Trying again needs a changed file.
+    Photo(String),
+    /// The photo isn't at hand just now, such as one Apple Photos can't send.
+    Later(String),
+    /// The model would not load or run, which says nothing of the photo.
+    Model(String),
+}
+
+impl std::fmt::Display for IndexError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (IndexError::Photo(e) | IndexError::Later(e) | IndexError::Model(e)) = self;
+        f.write_str(e)
+    }
 }
 
 pub struct IndexPool {
-    pool: WorkerPool<IndexRequest, Vec<f32>>,
+    pool: WorkerPool<IndexRequest, Result<Vec<f32>, IndexError>>,
     outstanding: usize,
 }
 
@@ -42,18 +60,19 @@ impl IndexPool {
     /// `None` when the worker could not start.
     pub fn new(model_dir: PathBuf) -> Option<Self> {
         let encoder: Mutex<Option<ImageEncoder>> = Mutex::new(None);
-        let run = move |req: &IndexRequest| -> Result<Vec<f32>, String> {
+        let embed = move |req: &IndexRequest| -> Result<Vec<f32>, IndexError> {
             let mut slot = encoder
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             if slot.is_none() {
-                *slot = Some(ImageEncoder::load(&model_dir).map_err(|e| e.to_string())?);
+                *slot = Some(ImageEncoder::load(&model_dir).map_err(model)?);
             }
             let Some(encoder) = slot.as_ref() else {
-                return Err("the search model is not loaded".into());
+                return Err(IndexError::Model("the search model is not loaded".into()));
             };
             embed_photo(encoder, &req.path)
         };
+        let run = move |req: &IndexRequest| Ok(embed(req));
         let pool = WorkerPool::spawn("index", 1, crate::jobs::score::lower_priority, run, |_| {
             "indexing panicked".into()
         });
@@ -63,9 +82,10 @@ impl IndexPool {
         })
     }
 
-    /// How many more photos the worker can start right now.
+    /// How many more photos the worker takes: one to work on, and one so it
+    /// isn't idle until the next poll.
     pub fn capacity(&self) -> usize {
-        self.pool.workers().saturating_sub(self.outstanding)
+        (self.pool.workers() * 2).saturating_sub(self.outstanding)
     }
 
     pub fn busy(&self) -> bool {
@@ -86,7 +106,7 @@ impl IndexPool {
             .map(|(req, result)| IndexOutcome {
                 path: req.path,
                 key: req.key,
-                result,
+                result: result.unwrap_or_else(|e| Err(IndexError::Model(e))),
             })
             .collect();
         self.outstanding = self.outstanding.saturating_sub(out.len());
@@ -107,8 +127,18 @@ pub fn photo_key(photo: &Path) -> Option<i64> {
 
 /// The photo as it came off the card, not as edited: an edit changes how a
 /// photo looks, not what is in it.
-fn embed_photo(encoder: &ImageEncoder, path: &Path) -> Result<Vec<f32>, String> {
-    let img = preview(path)?;
+fn embed_photo(encoder: &ImageEncoder, path: &Path) -> Result<Vec<f32>, IndexError> {
+    // A photo that makes the decoder panic will do so again, while a panic in
+    // the model says nothing of the photo.
+    let decoded = std::panic::catch_unwind(|| preview(path))
+        .unwrap_or_else(|_| Err("reading the photo panicked".into()));
+    let img = decoded.map_err(|e| {
+        if crate::apple_photos::is_stub(path) || !path.exists() {
+            IndexError::Later(e)
+        } else {
+            IndexError::Photo(e)
+        }
+    })?;
     let pixels = crate::develop::image_ops::to_srgb8(&img);
     encoder
         .embed(&Rgba8 {
@@ -116,7 +146,14 @@ fn embed_photo(encoder: &ImageEncoder, path: &Path) -> Result<Vec<f32>, String> 
             height: img.height,
             pixels: &pixels,
         })
-        .map_err(|e| e.to_string())
+        .map_err(|e| match e {
+            VectorError::BadImage | VectorError::BadOutput => IndexError::Photo(e.to_string()),
+            _ => model(e),
+        })
+}
+
+fn model(e: VectorError) -> IndexError {
+    IndexError::Model(e.to_string())
 }
 
 /// Photos' own thumbnail of a photo whose original isn't here, so indexing a

@@ -143,6 +143,10 @@ pub(super) fn search_model_modal(ui: &egui::Ui, app: &App, out: &mut FrameOutput
     let resp = form::dialog(ui.ctx(), "search_model", form::DIALOG_WIDTH, |ui| {
         form::title(ui, t.search_model_title);
         ui.label((t.search_model_body)(mb));
+        #[cfg(not(target_arch = "wasm32"))]
+        if app.auto_index_on() {
+            ui.label(t.search_model_auto);
+        }
         let buttons = [
             Button::new(t.cancel, Role::Cancel),
             Button::new(t.download, Role::Primary),
@@ -603,6 +607,9 @@ pub(super) fn settings_modal(ui: &egui::Ui, app: &App, out: &mut FrameOutput) {
             labels.push(t.settings_version);
             labels.push(t.settings_updates);
         }
+        if crate::app::SEARCH_OFFERED {
+            labels.push(t.settings_search);
+        }
         #[cfg(not(target_arch = "wasm32"))]
         if app.comfy.enabled() {
             labels.extend([t.comfy_server, t.comfy_models, t.comfy_features]);
@@ -659,6 +666,21 @@ pub(super) fn settings_modal(ui: &egui::Ui, app: &App, out: &mut FrameOutput) {
                         });
                     }
                 });
+                #[cfg(not(target_arch = "wasm32"))]
+                if crate::app::SEARCH_OFFERED {
+                    form.section(ui, t.settings_search, |ui| {
+                        form.row(ui, "", |ui| {
+                            let mut on = app.auto_index_on();
+                            if ui.checkbox(&mut on, t.auto_index).changed() {
+                                out.actions.push(UiAction::SetAutoIndex(on));
+                            }
+                            form::hint(ui, t.auto_index_hint);
+                            for line in auto_index_lines(app) {
+                                ui.label(line);
+                            }
+                        });
+                    });
+                }
                 #[cfg(target_os = "macos")]
                 form.section(ui, t.develop, |ui| {
                     form.row(ui, t.settings_raw, |ui| {
@@ -681,6 +703,40 @@ pub(super) fn settings_modal(ui: &egui::Ui, app: &App, out: &mut FrameOutput) {
     if resp.should_close() {
         out.actions.push(UiAction::CloseSettings);
     }
+}
+
+/// How far automatic indexing is, why it waits, and what it leaves out.
+#[cfg(not(target_arch = "wasm32"))]
+fn auto_index_lines(app: &App) -> Vec<String> {
+    use crate::app::AutoIndexPause as Pause;
+    let t = t();
+    let s = app.auto_index_status();
+    if s.pause == Some(Pause::Off) {
+        return Vec::new();
+    }
+    let mut lines = Vec::new();
+    if s.left > 0 {
+        lines.push((t.auto_index_left)(s.left, s.total));
+        let why = match s.pause {
+            None | Some(Pause::Off) => None,
+            Some(Pause::Working) => Some(t.auto_index_waits),
+            Some(Pause::Battery) => Some(t.auto_index_battery),
+            Some(Pause::OtherWindow) => Some(t.auto_index_other_window),
+            Some(Pause::NoModel) => Some(t.auto_index_no_model),
+            Some(Pause::Failed) => Some(t.auto_index_failed),
+        };
+        lines.extend(why.map(str::to_string));
+    } else if s.looking {
+        lines.push(t.auto_index_looking.to_string());
+    } else if s.pause == Some(Pause::Failed) {
+        lines.push(t.auto_index_failed.to_string());
+    } else {
+        lines.push(t.auto_index_done.to_string());
+    }
+    if s.away > 0 {
+        lines.push((t.auto_index_away)(s.away));
+    }
+    lines
 }
 
 /// A file size for a download button: gigabytes to one decimal, or whole
