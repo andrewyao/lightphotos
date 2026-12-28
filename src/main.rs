@@ -23,6 +23,8 @@
 //! crate root owns `main()` and the winit event loop, which turns window events
 //! into `App` calls. Viewer state and behavior live in [`app`].
 
+#[cfg(not(target_arch = "wasm32"))]
+mod agent;
 mod app;
 mod apple_photos;
 mod autotone;
@@ -213,6 +215,8 @@ impl ApplicationHandler<UserEvent> for App {
             #[cfg(target_os = "macos")]
             UserEvent::Menu(cmd) => self.run_menu_command(cmd),
             UserEvent::Control(request, reply) => self.answer_control(request, reply),
+            #[cfg(not(target_arch = "wasm32"))]
+            UserEvent::Assistant => self.poll_assistant(),
         }
     }
 
@@ -468,6 +472,8 @@ impl ApplicationHandler<UserEvent> for App {
             self.request_redraw();
         }
 
+        #[cfg(not(target_arch = "wasm32"))]
+        self.poll_assistant();
         let poll_delay = self.pump();
         let poll_delay = poll_delay.into_iter().chain(self.poll_control()).min();
         let now = web_time::Instant::now();
@@ -842,6 +848,9 @@ fn main() {
     i18n::init();
     jobs::loader::mark("event loop built; constructing App");
     let mut app = App::new(initial);
+    let proxy = event_loop.create_proxy();
+    app.assistant
+        .connect(move |event| proxy.send_event(event).is_ok());
     app.start_auto_index();
     jobs::loader::mark("App constructed; entering event loop");
     if let Err(e) = event_loop.run_app(&mut app) {

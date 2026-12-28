@@ -45,10 +45,24 @@ pub(crate) enum Op {
     Wait(Duration),
 }
 
+/// Who sent a request, as the channel it came through knows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Origin {
+    /// A program the user runs beside the app, or an agent in the browser.
+    /// It asks the user itself before a command that can't be undone.
+    External,
+    /// The agent the Assistant panel started. The app is its only window to
+    /// the user, so the app asks. An agent can outlive its chat by a moment,
+    /// so each request says which chat it belongs to.
+    #[cfg(not(target_arch = "wasm32"))]
+    Assistant { chat: u64 },
+}
+
 /// An `Op` on its way to the main thread.
 #[derive(Debug, Clone)]
 pub(crate) struct Request {
     pub(crate) op: Op,
+    pub(crate) origin: Origin,
     /// When the transport stops waiting. The app drops a request it reaches
     /// later without running it, so a request the client gave up on can't
     /// run behind its retry.
@@ -56,7 +70,7 @@ pub(crate) struct Request {
 }
 
 impl Request {
-    /// `op`, expiring once a transport has waited `REPLY_TIMEOUT` for the
+    /// `op` from outside the app, expiring once a transport has waited `REPLY_TIMEOUT` for the
     /// answer, plus a `wait`'s own timeout.
     pub(crate) fn new(op: Op) -> Request {
         let patience = match &op {
@@ -64,7 +78,11 @@ impl Request {
             _ => REPLY_TIMEOUT,
         };
         let expires = Instant::now() + patience;
-        Request { op, expires }
+        Request {
+            op,
+            origin: Origin::External,
+            expires,
+        }
     }
 }
 

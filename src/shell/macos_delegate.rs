@@ -39,6 +39,10 @@ pub enum UserEvent {
     /// A control request (`--control`, or WebMCP in the browser), answered on
     /// its reply.
     Control(crate::shell::control::Request, crate::shell::control::Reply),
+    /// The assistant's agent has something to say. A wake, not a poll, so a
+    /// running turn never keeps the app from settling.
+    #[cfg(not(target_arch = "wasm32"))]
+    Assistant,
 }
 
 /// Set once in `main`; read by the injected Objective-C method.

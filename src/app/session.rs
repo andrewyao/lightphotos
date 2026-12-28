@@ -689,6 +689,7 @@ mod tests {
         });
         let request = crate::shell::control::Request {
             op: crate::shell::control::Op::Run(Box::new(open)),
+            origin: crate::shell::control::Origin::External,
             expires: web_time::Instant::now() + std::time::Duration::from_secs(60),
         };
         next.answer_control(request, tx);
@@ -716,6 +717,7 @@ mod tests {
         });
         let request = crate::shell::control::Request {
             op: crate::shell::control::Op::Run(Box::new(open)),
+            origin: crate::shell::control::Origin::External,
             expires: web_time::Instant::now() + std::time::Duration::from_secs(60),
         };
         app.answer_control(request, tx);
@@ -745,6 +747,7 @@ mod tests {
         });
         let request = crate::shell::control::Request {
             op: crate::shell::control::Op::Run(Box::new(open)),
+            origin: crate::shell::control::Origin::External,
             expires: web_time::Instant::now() + std::time::Duration::from_secs(60),
         };
         next.answer_control(request, tx);

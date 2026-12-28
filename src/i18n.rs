@@ -1130,6 +1130,51 @@ pub struct Strings {
     pub fill_next: &'static str,
     pub fill_limit: &'static str,
     pub fill_not_loaded: &'static str,
+    /// The Assistant panel: a chat with an agent that edits the open folder.
+    pub assistant: &'static str,
+    pub assistant_tip: &'static str,
+    pub assistant_enable: &'static str,
+    pub assistant_enable_hint: &'static str,
+    pub assistant_message: &'static str,
+    /// Shown in an empty chat: what to ask for.
+    pub assistant_examples: &'static str,
+    pub assistant_send: &'static str,
+    pub assistant_stop: &'static str,
+    pub assistant_new_chat: &'static str,
+    pub assistant_starting: &'static str,
+    pub assistant_working: &'static str,
+    /// `{model}` is the model's name.
+    pub assistant_sends: &'static str,
+    pub assistant_no_models: &'static str,
+    pub assistant_allow: &'static str,
+    pub assistant_deny: &'static str,
+    /// `{to}` is a folder's path.
+    pub assistant_ask_export: fn(usize, &str) -> String,
+    pub assistant_ask_immich: fn(usize) -> String,
+    pub assistant_ask_locations: &'static str,
+    pub assistant_allowed: &'static str,
+    pub assistant_denied: &'static str,
+    pub assistant_folder_changed: &'static str,
+    pub assistant_moved: &'static str,
+    pub assistant_turn_stopped: &'static str,
+    pub assistant_no_folder: &'static str,
+    pub assistant_no_helper: &'static str,
+    pub assistant_no_opencode: &'static str,
+    pub assistant_get_opencode: &'static str,
+    pub assistant_check_again: &'static str,
+    /// `{version}` is OpenCode's.
+    pub assistant_bad_version: &'static str,
+    pub assistant_ended: &'static str,
+    /// `{tool}` is the tool's name.
+    pub assistant_foreign_tool: &'static str,
+    /// `{why}` is the reason, as the system or OpenCode gave it.
+    pub assistant_failed: &'static str,
+    pub assistant_looked: &'static str,
+    pub assistant_read: &'static str,
+    /// `{command}` is a command id, such as `photo.rate`.
+    pub assistant_command: &'static str,
+    /// `{step}` is one of the three lines above.
+    pub assistant_step_failed: &'static str,
     pub comfy_enable: &'static str,
     pub comfy_enable_hint: &'static str,
     pub comfy_server: &'static str,
