@@ -832,6 +832,8 @@ pub static EN: Strings = Strings {
     geotag_too_deep: |n| format!("Folders more than {n} levels down were not read"),
     geotag_too_big: |n| format!("Stopped looking after {n} files and folders"),
     geotag_measured_off: |cam, h, m| { let span = match (h, m) { (0, m) => format!("{m} min"), (h, 0) => format!("{h} h"), (h, m) => format!("{h} h {m} min") }; format!("LightRemote measured {cam} {span} off from the time zone you entered; its measurements were used") },
+    index_all: "Index All for Search",
+    index_all_tip: "Let Search find every photo here by what is in it, stack members included",
     indexing_progress: |done, total| format!("Indexing {done}/{total}…"),
     indexing_stopped: |done, total| format!("Indexing stopped at {done}/{total}"),
     indexed_n: |n| format!("{n} photo(s) indexed for search"),

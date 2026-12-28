@@ -513,6 +513,7 @@ fn append(
             {
                 continue
             }
+            Command(C::IndexForSearch, _) if !crate::app::SEARCH_OFFERED => continue,
             Command(cmd, label) => {
                 let item = MenuItem::with_id(cmd.id(), label(m), true, cmd.accelerator());
                 let appended = parent.append(&item);

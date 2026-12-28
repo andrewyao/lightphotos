@@ -913,6 +913,8 @@ pub static DE: Strings = Strings {
     geotag_too_deep: |n| format!("Ordner tiefer als {n} Ebenen wurden nicht gelesen"),
     geotag_too_big: |n| format!("Suche nach {n} Dateien und Ordnern beendet"),
     geotag_measured_off: |cam, h, m| { let span = match (h, m) { (0, m) => format!("{m} Min."), (h, 0) => format!("{h} Std."), (h, m) => format!("{h} Std. {m} Min.") }; format!("LightRemote hat {cam} um {span} abweichend von der eingegebenen Zeitzone gemessen; die Messungen wurden verwendet") },
+    index_all: "Alle für die Suche indizieren",
+    index_all_tip: "Damit die Suche jedes Foto hier nach seinem Inhalt findet, auch die Fotos in Stapeln",
     indexing_progress: |done, total| format!("Indizierung {done}/{total}…"),
     indexing_stopped: |done, total| format!("Indizierung bei {done}/{total} gestoppt"),
     indexed_n: |n| format!("{n} Foto(s) für die Suche indiziert"),

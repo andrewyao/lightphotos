@@ -180,6 +180,11 @@ fn photo_menu(ui: &mut egui::Ui, app: &App, cell: Option<usize>, out: &mut Frame
     {
         out.actions.push(UiAction::CopySettings);
     }
+    // The index is in the catalog, so a read-only folder can be indexed.
+    #[cfg(not(target_arch = "wasm32"))]
+    if crate::app::SEARCH_OFFERED && ui.button(m.index_for_search).clicked() {
+        out.actions.push(UiAction::IndexSelection);
+    }
     super::editable(ui, app, |ui| {
         if ui
             .add_enabled(
@@ -200,10 +205,6 @@ fn photo_menu(ui: &mut egui::Ui, app: &App, cell: Option<usize>, out: &mut Frame
         }
         if app.scoring_available() && ui.button(m.score_photos).clicked() {
             out.actions.push(UiAction::ScoreSelection);
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        if ui.button(m.index_for_search).clicked() {
-            out.actions.push(UiAction::IndexSelection);
         }
         ui.separator();
 

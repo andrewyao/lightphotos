@@ -826,6 +826,8 @@ pub static JA: Strings = Strings {
     geotag_too_deep: |n| format!("{n}階層より深いフォルダは読み込みませんでした"),
     geotag_too_big: |n| format!("ファイルとフォルダを{n}個調べたところで検索を止めました"),
     geotag_measured_off: |cam, h, m| { let span = match (h, m) { (0, m) => format!("{m}分"), (h, 0) => format!("{h}時間"), (h, m) => format!("{h}時間{m}分") }; format!("LightRemoteの測定では、{cam}は入力したタイムゾーンから{span}ずれています。測定値を使いました") },
+    index_all: "すべて検索用にインデックス",
+    index_all_tip: "ここにあるすべての写真を、写っている内容から検索できるようにします（スタック内の写真を含む）",
     indexing_progress: |done, total| format!("インデックス作成中 {done}/{total}…"),
     indexing_stopped: |done, total| format!("インデックス作成は {done}/{total} で停止しました"),
     indexed_n: |n| format!("{n}枚の写真を検索用にインデックスしました"),

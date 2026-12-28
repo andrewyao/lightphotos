@@ -867,6 +867,7 @@ mod optics;
 mod presets;
 mod score;
 mod search;
+pub(crate) use search::OFFERED as SEARCH_OFFERED;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use search::{models_dir, override_models_dir};
 mod session;
@@ -1862,6 +1863,8 @@ impl App {
                 ui::UiAction::RequestBulk(kind) => self.request_bulk(kind),
                 ui::UiAction::ScoreSelection => self.score_selection(),
                 ui::UiAction::CancelScoring => self.cancel_scoring(),
+                #[cfg(not(target_arch = "wasm32"))]
+                ui::UiAction::IndexAll => self.index_all(),
                 #[cfg(not(target_arch = "wasm32"))]
                 ui::UiAction::IndexSelection => self.index_selection(),
                 #[cfg(not(target_arch = "wasm32"))]

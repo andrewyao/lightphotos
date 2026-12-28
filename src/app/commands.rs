@@ -398,6 +398,12 @@ impl App {
             }
             Command::Index(p) => {
                 let paths = self.resolve(&p.photos)?;
+                if !crate::app::SEARCH_OFFERED {
+                    return Err(CommandError::Failed {
+                        reason: "this build can't search: it can't download the search model"
+                            .into(),
+                    });
+                }
                 self.index_photos_from_command(&p.photos, paths.clone())?;
                 Ok(Outcome {
                     photos: paths.len(),

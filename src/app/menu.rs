@@ -45,7 +45,7 @@ impl App {
             ScorePhotos => free && rw && selected > 0 && self.scoring_available(),
             // Indexing writes to the catalog, not the folder, so a read-only
             // folder can still be indexed.
-            IndexForSearch => cfg!(not(target_arch = "wasm32")) && free && selected > 0,
+            IndexForSearch => crate::app::SEARCH_OFFERED && free && selected > 0,
             MoveToTrash => free && rw && selected > 0 && self.delete_available(),
             GroupSelected => free && rw && self.group_available(),
             GroupBursts => free && rw && self.group_bursts_available(),

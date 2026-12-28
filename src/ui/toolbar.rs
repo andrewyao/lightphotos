@@ -835,7 +835,17 @@ fn all_photos_menu(ui: &mut egui::Ui, app: &App, out: &mut FrameOutput) {
     let gpx = cfg!(not(target_arch = "wasm32")) && app.has_playlist();
     let button = ui.add_enabled(any || gpx, egui::Button::new(actions_label(false)));
     egui::Popup::menu(&button).show(|ui| {
-        // Every entry edits, so a read-only folder turns them all off.
+        // The index is in the catalog, so a read-only folder can be indexed.
+        #[cfg(not(target_arch = "wasm32"))]
+        if crate::app::SEARCH_OFFERED {
+            let index = ui
+                .add_enabled(any, egui::Button::new(t.index_all))
+                .on_hover_text(t.index_all_tip);
+            if index.clicked() {
+                out.actions.push(UiAction::IndexAll);
+            }
+        }
+        // Every other entry edits, so a read-only folder turns them off.
         ui.add_enabled_ui(!app.read_only(), |ui| {
             ui.add_enabled_ui(any, |ui| {
                 if app.scoring_available()

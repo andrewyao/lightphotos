@@ -146,9 +146,14 @@ impl SearchStore {
     }
 
     /// Those of `photos` with no vector under `config` for the file as it is
-    /// now. A photo whose file can't be read counts as stale; indexing it
-    /// will say why.
-    pub fn stale(&self, photos: &[PathBuf], config: ConfigId) -> Result<Vec<PathBuf>, StoreError> {
+    /// now, whose fingerprint `key` gives. A photo whose file can't be read
+    /// counts as stale; indexing it will say why.
+    pub fn stale(
+        &self,
+        photos: &[PathBuf],
+        config: ConfigId,
+        key: impl Fn(&Path) -> Option<i64>,
+    ) -> Result<Vec<PathBuf>, StoreError> {
         let mut query = self.conn.prepare_cached(
             "SELECT p.key FROM photo p JOIN embedding e ON e.photo_id = p.id
              WHERE p.path = ?1 AND e.config_id = ?2",
@@ -162,7 +167,7 @@ impl SearchStore {
             let stored: Option<i64> = query
                 .query_row(params![path, config.0], |r| r.get(0))
                 .optional()?;
-            let fresh = match (stored, file_key(photo)) {
+            let fresh = match (stored, key(photo)) {
                 (Some(stored), Some(now)) => stored == now,
                 _ => false,
             };
@@ -258,8 +263,9 @@ fn is_unreadable(e: &rusqlite::Error) -> bool {
 }
 
 /// A fingerprint of `photo`'s file as it is now: its modified time and size.
-/// `None` when it can't be read.
-pub fn file_key(photo: &Path) -> Option<i64> {
+/// `None` when it can't be read. `len` maps the size to the one to count,
+/// for a file whose size changes while the photo stays the same.
+pub fn file_key(photo: &Path, len: impl Fn(u64) -> u64) -> Option<i64> {
     let meta = std::fs::metadata(photo).ok()?;
     let mtime_ms = meta
         .modified()
@@ -270,7 +276,7 @@ pub fn file_key(photo: &Path) -> Option<i64> {
     let mut h = crate::hash::Fnv1a::new();
     h.write(b"lightphotos-search-v1");
     h.write(&mtime_ms.to_le_bytes());
-    h.write(&meta.len().to_le_bytes());
+    h.write(&len(meta.len()).to_le_bytes());
     // SQLite integers are signed; the bits are what matter.
     Some(h.finish() as i64)
 }
@@ -278,6 +284,10 @@ pub fn file_key(photo: &Path) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn key(photo: &Path) -> Option<i64> {
+        file_key(photo, |len| len)
+    }
 
     struct Scratch(PathBuf);
     impl Drop for Scratch {
@@ -307,14 +317,14 @@ mod tests {
         let mut store = SearchStore::in_memory();
         let siglip = store.config("vector", "siglip2", "{}").unwrap();
         assert_eq!(
-            store.stale(&[a.clone(), b.clone()], siglip).unwrap(),
+            store.stale(&[a.clone(), b.clone()], siglip, key).unwrap(),
             vec![a.clone(), b.clone()]
         );
         store
-            .put_vector(&a, file_key(&a).unwrap(), siglip, &[0.6, 0.8])
+            .put_vector(&a, key(&a).unwrap(), siglip, &[0.6, 0.8])
             .unwrap();
         assert_eq!(
-            store.stale(&[a.clone(), b.clone()], siglip).unwrap(),
+            store.stale(&[a.clone(), b.clone()], siglip, key).unwrap(),
             vec![b]
         );
         assert_eq!(store.vectors(siglip, 2).unwrap(), vec![(a, vec![0.6, 0.8])]);
@@ -330,15 +340,15 @@ mod tests {
         assert_ne!(siglip, other);
         assert_eq!(store.config("vector", "siglip2", "{}").unwrap(), siglip);
         store
-            .put_vector(&a, file_key(&a).unwrap(), siglip, &[1.0])
+            .put_vector(&a, key(&a).unwrap(), siglip, &[1.0])
             .unwrap();
         assert_eq!(
-            store.stale(std::slice::from_ref(&a), other).unwrap(),
+            store.stale(std::slice::from_ref(&a), other, key).unwrap(),
             vec![a.clone()]
         );
         std::fs::write(&a, b"a longer file").unwrap();
         assert_eq!(
-            store.stale(std::slice::from_ref(&a), siglip).unwrap(),
+            store.stale(std::slice::from_ref(&a), siglip, key).unwrap(),
             vec![a]
         );
     }

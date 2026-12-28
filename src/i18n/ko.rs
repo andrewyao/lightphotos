@@ -810,6 +810,8 @@ pub static KO: Strings = Strings {
     geotag_too_deep: |n| format!("{n}단계보다 깊은 폴더는 읽지 않았습니다"),
     geotag_too_big: |n| format!("파일과 폴더 {n}개를 확인한 뒤 검색을 멈췄습니다"),
     geotag_measured_off: |cam, h, m| { let span = match (h, m) { (0, m) => format!("{m}분"), (h, 0) => format!("{h}시간"), (h, m) => format!("{h}시간 {m}분") }; format!("LightRemote 측정 결과 {cam}이(가) 입력한 시간대와 {span} 차이가 납니다. 측정값을 사용했습니다") },
+    index_all: "모두 검색용으로 색인",
+    index_all_tip: "스택 구성원을 포함해 여기 있는 모든 사진을 내용으로 검색할 수 있게 해요",
     indexing_progress: |done, total| format!("색인 만드는 중 {done}/{total}…"),
     indexing_stopped: |done, total| format!("색인 만들기가 {done}/{total}에서 멈췄어요"),
     indexed_n: |n| format!("사진 {n}장을 검색용으로 색인했어요"),

@@ -10,6 +10,10 @@ use super::*;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use native::Search;
 
+/// Whether this build can search. The browser has no room for the model, and
+/// the App Store build has no network entitlement to download it with.
+pub(crate) const OFFERED: bool = cfg!(all(not(target_arch = "wasm32"), not(feature = "app-store")));
+
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
     use super::*;
@@ -17,7 +21,7 @@ mod native {
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
     use std::sync::{Arc, OnceLock};
 
-    use crate::jobs::index::{IndexPool, IndexRequest};
+    use crate::jobs::index::{photo_key, IndexPool, IndexRequest};
     use crate::jobs::photo_job::PhotoJob;
     use crate::search::models::{ModelError, ModelStore, SIGLIP2};
     use crate::search::store::{ConfigId, SearchStore};
@@ -60,7 +64,9 @@ mod native {
         /// Index the selection, every photo of a selected group included, or
         /// in the Loupe the photo on screen.
         pub(crate) fn index_selection(&mut self) {
-            let paths = if self.mode == ViewMode::Loupe {
+            let paths = if !self.group_picks().is_empty() {
+                self.action_paths()
+            } else if self.mode == ViewMode::Loupe {
                 self.selected_path().into_iter().collect()
             } else {
                 self.selected_member_paths()
@@ -68,8 +74,13 @@ mod native {
             self.index_paths(paths);
         }
 
+        /// Index every photo in the grid, group members included.
+        pub(crate) fn index_all(&mut self) {
+            self.index_paths(self.all_member_paths());
+        }
+
         pub(crate) fn index_paths(&mut self, paths: Vec<PathBuf>) {
-            if paths.is_empty() {
+            if !OFFERED || paths.is_empty() {
                 return;
             }
             let Some(models) = models_dir().map(ModelStore::new) else {
@@ -166,10 +177,11 @@ mod native {
 
         fn queue_for_index(&mut self, paths: Vec<PathBuf>) {
             let t = crate::i18n::t();
-            let stale = match self
-                .search_store()
-                .and_then(|(store, config)| store.stale(&paths, config).map_err(|e| e.to_string()))
-            {
+            let stale = match self.search_store().and_then(|(store, config)| {
+                store
+                    .stale(&paths, config, photo_key)
+                    .map_err(|e| e.to_string())
+            }) {
                 Ok(stale) => stale,
                 Err(e) => {
                     self.set_status(StatusKind::Error, e);
@@ -248,7 +260,7 @@ mod native {
                 for path in job.take(pool.capacity()) {
                     // A photo that can't be read fails on the worker, which
                     // says why.
-                    let key = crate::search::store::file_key(&path).unwrap_or(0);
+                    let key = photo_key(&path).unwrap_or(0);
                     pool.submit(IndexRequest { path, key });
                 }
             }

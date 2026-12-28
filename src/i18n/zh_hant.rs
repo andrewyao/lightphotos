@@ -809,6 +809,8 @@ pub static ZH_HANT: Strings = Strings {
     geotag_too_deep: |n| format!("未讀取深於 {n} 層的資料夾"),
     geotag_too_big: |n| format!("查看 {n} 個檔案和資料夾後已停止尋找"),
     geotag_measured_off: |cam, h, m| { let span = match (h, m) { (0, m) => format!("{m} 分鐘"), (h, 0) => format!("{h} 小時"), (h, m) => format!("{h} 小時 {m} 分鐘") }; format!("LightRemote 測得 {cam} 與你輸入的時區相差 {span}；已使用測量值") },
+    index_all: "全部建立搜尋索引",
+    index_all_tip: "讓搜尋可以依內容找到這裡的每張照片，包括堆疊內的照片",
     indexing_progress: |done, total| format!("正在建立索引 {done}/{total}…"),
     indexing_stopped: |done, total| format!("建立索引已停止於 {done}/{total}"),
     indexed_n: |n| format!("已為搜尋索引 {n} 張照片"),

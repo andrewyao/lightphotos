@@ -1017,6 +1017,11 @@ candle, Metal on macOS, else CPU"]
   and SHA-256. A file that does not match is deleted.
 - The weights load into memory, not through a file map. A file map is
   `unsafe` in candle.
+- The App Store build has no network entitlement, so it has no search
+  (`app::SEARCH_OFFERED`).
+- An Apple Photos photo whose original is not on this Mac is indexed from the
+  thumbnail that Photos keeps. The download of the original does not make the
+  photo stale.
 - The index is the catalog's, so one file covers every folder in the
   catalog. A run continues after a folder change.
 - Each row records the model config that made it. A photo is stale when its

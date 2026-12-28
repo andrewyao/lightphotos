@@ -92,15 +92,16 @@ impl IndexPool {
     }
 }
 
+/// The fingerprint the index keeps for `photo`. An Apple Photos stub and its
+/// original share one, so downloading a photo doesn't index it again.
+pub fn photo_key(photo: &Path) -> Option<i64> {
+    crate::search::store::file_key(photo, |len| crate::apple_photos::cache_len(photo, len))
+}
+
 /// The photo as it came off the card, not as edited: an edit changes how a
 /// photo looks, not what is in it.
 fn embed_photo(encoder: &ImageEncoder, path: &Path) -> Result<Vec<f32>, String> {
-    use crate::jobs::thumbnail::{decode_at_size, EmbeddedPreview};
-    let mut img = decode_at_size(path, DECODE_PX, EmbeddedPreview::UseIfPresent)?;
-    // A JPEG's EXIF thumbnail is too small to see what is in it.
-    if img.width.min(img.height) < DECODE_PX / 4 {
-        img = decode_at_size(path, DECODE_PX, EmbeddedPreview::Never)?;
-    }
+    let img = preview(path)?;
     let pixels = crate::develop::image_ops::to_srgb8(&img);
     encoder
         .embed(&Rgba8 {
@@ -109,4 +110,71 @@ fn embed_photo(encoder: &ImageEncoder, path: &Path) -> Result<Vec<f32>, String> 
             pixels: &pixels,
         })
         .map_err(|e| e.to_string())
+}
+
+/// Photos' own thumbnail of a photo whose original isn't here, so indexing a
+/// library doesn't download it.
+#[cfg(all(target_os = "macos", feature = "apple-photos"))]
+fn preview(path: &Path) -> Result<crate::decode::image_decode::DecodedImage, String> {
+    if crate::apple_photos::is_stub(path) {
+        return crate::apple_photos::thumbnail(path, DECODE_PX);
+    }
+    decode_preview(path)
+}
+
+#[cfg(not(all(target_os = "macos", feature = "apple-photos")))]
+fn preview(path: &Path) -> Result<crate::decode::image_decode::DecodedImage, String> {
+    // Says why a stub can't be read in a build without Apple Photos.
+    crate::apple_photos::ensure_local(path)?;
+    decode_preview(path)
+}
+
+fn decode_preview(path: &Path) -> Result<crate::decode::image_decode::DecodedImage, String> {
+    use crate::jobs::thumbnail::{decode_at_size, EmbeddedPreview};
+    let img = decode_at_size(path, DECODE_PX, EmbeddedPreview::UseIfPresent)?;
+    // A JPEG's EXIF thumbnail is too small to see what is in it.
+    if img.width.min(img.height) < DECODE_PX / 4 {
+        return decode_at_size(path, DECODE_PX, EmbeddedPreview::Never);
+    }
+    Ok(img)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `path` holding `bytes`, with a fixed modified time.
+    fn write(path: &Path, bytes: &[u8]) {
+        std::fs::write(path, bytes).unwrap();
+        let file = std::fs::File::options().write(true).open(path).unwrap();
+        file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000))
+            .unwrap();
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn an_apple_photos_stub_and_its_original_share_a_key() {
+        let dir = crate::apple_photos::root().unwrap().join("index-key-test");
+        std::fs::create_dir_all(&dir).unwrap();
+        let photo = dir.join("a.jpg");
+        write(&photo, b"");
+        let stub = photo_key(&photo);
+        write(&photo, b"the original");
+        let original = photo_key(&photo);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(stub.is_some());
+        assert_eq!(stub, original);
+    }
+
+    #[test]
+    fn a_photo_elsewhere_that_changes_size_gets_a_new_key() {
+        let photo = std::env::temp_dir().join(format!("lp-index-key-{}.jpg", std::process::id()));
+        write(&photo, b"one");
+        let before = photo_key(&photo);
+        write(&photo, b"longer");
+        let after = photo_key(&photo);
+        std::fs::remove_file(&photo).unwrap();
+        assert!(before.is_some());
+        assert_ne!(before, after);
+    }
 }

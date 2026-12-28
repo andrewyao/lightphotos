@@ -26,6 +26,9 @@ pub(super) const EXPORT_REFUSED: &str = "an agent can export only into the folde
 const USER_ONLY: &str = "an agent can't make, open or switch catalogs, save presets, add \
                          preset folders or import GPS tracks; the user does that in the app";
 
+const NO_SEARCH: &str = "search runs only in the desktop app downloaded from lightphotos.app, \
+                         which can download its model";
+
 const NO_SCORING: &str = "scoring runs only in the macOS app, which has Apple's Vision \
                           framework";
 
@@ -379,6 +382,7 @@ impl App {
             #[cfg(target_arch = "wasm32")]
             Command::OpenFolder(_) => Some(BROWSER_PICKS),
             Command::Score(_) if !self.scoring_available() => Some(NO_SCORING),
+            Command::Index(_) if !crate::app::SEARCH_OFFERED => Some(NO_SEARCH),
             _ => None,
         }
     }
@@ -631,6 +635,7 @@ mod tests {
         }
         assert!(listed.contains(&"photo.rate"), "{listed:?}");
         assert_eq!(listed.contains(&"photo.score"), app.scoring_available());
+        assert_eq!(listed.contains(&"photo.index"), crate::app::SEARCH_OFFERED);
         for cmd in Command::examples() {
             if listed.contains(&cmd.id()) {
                 continue;
@@ -640,7 +645,7 @@ mod tests {
                 panic!("{id} is left out of the listing but runs");
             };
             assert!(
-                [USER_ONLY, NO_SCORING].contains(&reason.as_str()),
+                [USER_ONLY, NO_SCORING, NO_SEARCH].contains(&reason.as_str()),
                 "{id}: {reason}"
             );
         }

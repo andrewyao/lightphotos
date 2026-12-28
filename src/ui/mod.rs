@@ -162,6 +162,9 @@ pub enum UiAction {
     /// Score the selection's quality. Read-only on the photos, so no confirm.
     ScoreSelection,
     CancelScoring,
+    /// Index every photo the Grid shows for search.
+    #[cfg(not(target_arch = "wasm32"))]
+    IndexAll,
     /// Index the selection for search. The first run asks to download the
     /// model.
     #[cfg(not(target_arch = "wasm32"))]
