@@ -60,6 +60,30 @@ This is in the downloaded app (`scripts/make-dmg.sh`), not in the App Store
 build or a plain `cargo run`. It doesn't show albums, videos or Live Photo
 motion.
 
+## Assistant
+
+The Assistant edits your photos from a chat: "make this warmer", "reject the
+blurry ones", "match the others to this photo". You watch each edit land in the
+app, and `Cmd`+`Z` takes it back, one step per command. It works in the desktop
+app, not in the browser or the Mac App Store version.
+
+1. **Install [OpenCode](https://opencode.ai)** 2.6.7 or a later version 2.
+   Sign in to a model provider with `opencode auth login`, or run a local model
+   in Ollama. The model needs to support tools, and images if it is to judge a
+   photo by its looks.
+2. **Enable it.** Open Settings (`Cmd`+`,`) and tick **Enable Assistant**.
+3. **Ask.** Open a folder, click **Assistant** at the top of the window, choose
+   a model and type.
+
+Your messages, photo names and screenshots of the window go to the model you
+choose. With a local model they stay on your computer. OpenCode keeps its chats
+with its others, on your computer.
+
+The Assistant can use only LightPhotos' own commands, in the folder you have
+open: it can't run programs, open web pages or touch other files. An export, or
+removing GPX locations, waits until you click **Allow**. Opening another folder
+starts a new chat.
+
 ## Generative fill with ComfyUI
 
 LightPhotos can remove or replace part of a photo: paint over it, and an
@@ -245,7 +269,7 @@ run with `LIGHTPHOTOS_UPDATE_LATEST=0.2.0`.
 The top of the script lists the certificates, provisioning profile and API key
 it needs. An upload is not a review submission; that is done on the App Store
 Connect site. This build runs in the App Sandbox with no network access, so it
-has no Immich export, ComfyUI, control channel, Apple Photos or update check.
+has no Immich export, ComfyUI, Assistant, control channel, Apple Photos or update check.
 
 ---
 

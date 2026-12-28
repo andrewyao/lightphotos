@@ -12,6 +12,7 @@ does not use egui, winit or wgpu. Each folder under `src/` is one module, in one
 | Folder | Crate | Diagram group |
 |---|---|---|
 | `shell/`, `web/` | app | Platform shell |
+| `agent/` | app | Platform shell |
 | `app/` | app | App coordinator |
 | `ui/`, `renderer/`, `shaders/` | app | Drawing |
 | `jobs/` | app | Background work |
@@ -41,6 +42,7 @@ flowchart LR
         drive["shell/drive.rs<br/>--drive headless scripts"]
         control["shell/control/tcp.rs<br/>--control loopback JSON"]
         mcp["bin/lightphotos_mcp/<br/>MCP server on stdio"]
+        agent["agent/<br/>OpenCode over ACP"]
         profile["shell/profile.rs<br/>--profile (hotpath)"]
         webshell["web/*<br/>web_fs, web_canvas, analytics"]
         webmcp["web/web_mcp.rs<br/>WebMCP tools in the browser"]
@@ -108,6 +110,8 @@ flowchart LR
     drive -- "synthetic events" --> app
     control -- "UserEvent::Control" --> main
     mcp -- "--attach: one request per connection" --> control
+    app -- "chat" --> agent
+    agent -- "OpenCode starts it" --> mcp
     control --- auth
     mcp --- auth
     webmcp -- "UserEvent::Control" --> main
@@ -168,7 +172,7 @@ flowchart LR
     class webshell,webmcp,fsa web
 ```
 
-`shell/control/tcp.rs` runs only with `--control <port>`, and not in the browser.
+`shell/control/tcp.rs` runs only with `--control <port>` or while an Assistant chat is open, and not in the browser.
 Its threads read the requests. The main thread runs them (`app/control.rs`). In the
 browser, `web/web_mcp.rs` registers WebMCP tools that send the same requests.
 
