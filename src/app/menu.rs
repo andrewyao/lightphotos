@@ -23,7 +23,7 @@ impl App {
         // through `check`.
         let rw = !self.read_only();
         match cmd {
-            Cut | Copy | Paste | BiggerText | SmallerText => true,
+            Cut | Copy | Paste | BiggerText | SmallerText | SendFeedback => true,
             SelectAll => typing || (free && self.mode == ViewMode::Grid),
             Undo => typing || self.undo_available(),
             Redo => typing || self.redo_available(),
@@ -99,6 +99,7 @@ impl App {
                 MenuCommand::ApplePhotos => self.open_apple_photos(),
                 MenuCommand::NewCatalog => self.new_catalog_dialog(),
                 MenuCommand::OpenCatalog => self.open_catalog_dialog(),
+                MenuCommand::SendFeedback => self.open_feedback(),
                 _ => {}
             },
         }

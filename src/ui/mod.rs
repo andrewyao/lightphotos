@@ -345,6 +345,7 @@ pub enum UiAction {
     SetUpdateCheck(bool),
     /// Open the downloads page in the browser.
     OpenDownloads,
+    OpenFeedback,
     /// Render RAWs with Apple's tone curve, or with our own base curve.
     #[cfg(target_os = "macos")]
     SetAppleToneCurve(bool),
@@ -630,8 +631,8 @@ fn dialogs(ui: &mut egui::Ui, app: &App, out: &mut FrameOutput) {
     modals::search_question_modal(ui, app, out);
 }
 
-/// The "LightPhotos" wordmark and the catalog picker at the left; help, Tour
-/// and Settings at the right, on every screen. The wordmark copies the lightphotos.app site's
+/// The "LightPhotos" wordmark and the catalog picker at the left; Feedback, help,
+/// Tour and Settings at the right, on every screen. The wordmark copies the lightphotos.app site's
 /// `.lp-wordmark` style: "Light" in the default text color, "Photos" in
 /// italic brand blue. The web canvas fills the viewport, so the site's HTML
 /// header can't wrap it; native draws the same header.
@@ -698,6 +699,13 @@ fn app_header(ui: &mut egui::Ui, app: &App, out: &mut FrameOutput) {
                     }
                     if ui.button("?").on_hover_text(t().help_tip).clicked() {
                         out.actions.push(UiAction::ToggleHelp);
+                    }
+                    if ui
+                        .button(t().feedback)
+                        .on_hover_text(t().feedback_tip)
+                        .clicked()
+                    {
+                        out.actions.push(UiAction::OpenFeedback);
                     }
                     if let Some(newer) = app.update_available() {
                         if update_link(ui, t().update_available)

@@ -64,7 +64,7 @@ impl Lang {
     }
 
     /// The code saved in prefs. Never change one: an old install reads it back.
-    fn code(self) -> &'static str {
+    pub fn code(self) -> &'static str {
         match self {
             Lang::En => "en",
             Lang::ZhHans => "zh-Hans",
@@ -401,6 +401,9 @@ pub struct Strings {
     pub shown_preview_tip: &'static str,
     pub shown_full_tip: &'static str,
     pub help_tip: &'static str,
+    /// Opens the site's feedback page. The page carries the same name.
+    pub feedback: &'static str,
+    pub feedback_tip: &'static str,
     pub landing_prompt: &'static str,
     /// One line under the prompt saying what the app is for.
     pub landing_tagline: &'static str,
@@ -1308,6 +1311,7 @@ pub struct MenuStrings {
     pub zoom: &'static str,
     pub help: &'static str,
     pub keyboard_shortcuts: &'static str,
+    pub send_feedback: &'static str,
 }
 
 impl Strings {

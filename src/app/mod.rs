@@ -842,6 +842,7 @@ pub(crate) use group_compare::{
 };
 mod export;
 mod faces;
+mod feedback;
 mod fill;
 mod folders;
 mod fonts;
@@ -1969,6 +1970,7 @@ impl App {
                     self.request_redraw();
                 }
                 ui::UiAction::OpenDownloads => self.open_downloads(),
+                ui::UiAction::OpenFeedback => self.open_feedback(),
                 ui::UiAction::SetTheme(theme) => {
                     ui::theme::set(&self.egui_ctx, theme);
                     self.request_redraw();

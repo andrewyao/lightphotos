@@ -63,6 +63,8 @@ pub static KO: Strings = Strings {
     shown_preview_tip: "전체 해상도보다 낮은 미리보기 디코딩 표시 중",
     shown_full_tip: "전체 해상도 표시 중",
     help_tip: "키보드 단축키 (?)",
+    feedback: "의견 보내기",
+    feedback_tip: "안 되거나 없는 기능을 말이나 글로 알려 주세요. lightphotos.app을 열어요",
     metadata_title: "메타데이터",
     info_tab_tip: "사진 메타데이터 (I)",
     info_no_selection: "선택한 사진 없음",
@@ -1036,5 +1038,6 @@ pub static KO: Strings = Strings {
         zoom: "확대/축소",
         help: "도움말",
         keyboard_shortcuts: "키보드 단축키",
+        send_feedback: "의견 보내기…",
     },
 };

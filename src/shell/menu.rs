@@ -71,6 +71,7 @@ pub enum MenuCommand {
     BiggerText,
     SmallerText,
     KeyboardShortcuts,
+    SendFeedback,
 }
 
 impl MenuCommand {
@@ -122,7 +123,7 @@ impl MenuCommand {
             SmallerText => (alt, KeyCode::Minus),
             KeyboardShortcuts => (ModifiersState::SHIFT, KeyCode::Slash),
             AutoToneSelection | ScorePhotos | IndexForSearch | GroupBursts | NewCatalog
-            | OpenCatalog | ApplePhotos | SendToPhotos => return None,
+            | OpenCatalog | ApplePhotos | SendToPhotos | SendFeedback => return None,
         })
     }
 
@@ -184,7 +185,8 @@ impl MenuCommand {
             | Export | Undo | Redo | Cut | Copy | Paste | SelectAll | CopySettings
             | PasteSettings | AutoToneSelection | ScorePhotos | IndexForSearch | MoveToTrash
             | GroupSelected | GroupBursts | Ungroup | DeleteGroup | Crop | CompareStack
-            | InfoPanel | BeforeAfter | BiggerText | SmallerText | KeyboardShortcuts => {
+            | InfoPanel | BeforeAfter | BiggerText | SmallerText | KeyboardShortcuts
+            | SendFeedback => {
                 return None;
             }
         })
@@ -410,7 +412,10 @@ const MENUS: &[(Label, Role, &[Row])] = &[
     (
         |m| m.help,
         Role::Help,
-        &[Command(C::KeyboardShortcuts, |m| m.keyboard_shortcuts)],
+        &[
+            Command(C::KeyboardShortcuts, |m| m.keyboard_shortcuts),
+            Command(C::SendFeedback, |m| m.send_feedback),
+        ],
     ),
 ];
 
