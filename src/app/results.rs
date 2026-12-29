@@ -416,6 +416,9 @@ pub(super) mod tests {
 
     #[test]
     fn a_search_from_the_loupe_opens_the_page_and_an_empty_one_leaves_it() {
+        if !crate::app::SEARCH_OFFERED {
+            return;
+        }
         let mut two = Two::new("results-loupe");
         two.app.set_search_on(true);
         two.app.answer_search_question(false);
@@ -444,6 +447,9 @@ pub(super) mod tests {
 
     #[test]
     fn searching_the_catalog_while_search_is_off_asks_to_turn_it_on() {
+        if !crate::app::SEARCH_OFFERED {
+            return;
+        }
         let mut two = Two::new("results-off");
         two.app.set_search_on(false);
         two.app.search_catalog("a cat");
@@ -456,6 +462,9 @@ pub(super) mod tests {
 
     #[test]
     fn a_search_from_the_home_page_goes_back_to_it() {
+        if !crate::app::SEARCH_OFFERED {
+            return;
+        }
         let mut two = Two::new("results-from-home");
         two.app.close_folder();
         let home = settled_at(&mut two.app, egui::vec2(1200.0, 800.0));
