@@ -63,6 +63,8 @@ pub static ZH_HANS: Strings = Strings {
     shown_preview_tip: "正在显示预览解码，低于全分辨率",
     shown_full_tip: "正在显示全分辨率",
     help_tip: "键盘快捷键 (?)",
+    feedback: "反馈",
+    feedback_tip: "录音或打字，告诉我们哪里有问题或缺少什么。将打开 lightphotos.app",
     metadata_title: "元数据",
     info_tab_tip: "照片元数据 (I)",
     info_no_selection: "未选择照片",
@@ -985,5 +987,6 @@ pub static ZH_HANS: Strings = Strings {
         zoom: "缩放",
         help: "帮助",
         keyboard_shortcuts: "键盘快捷键",
+        send_feedback: "发送反馈…",
     },
 };

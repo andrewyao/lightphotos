@@ -63,6 +63,8 @@ pub static JA: Strings = Strings {
     shown_preview_tip: "プレビュー用のデコードを表示中（フル解像度より低い解像度）",
     shown_full_tip: "フル解像度を表示中",
     help_tip: "キーボードショートカット (?)",
+    feedback: "フィードバック",
+    feedback_tip: "不具合や足りない機能を、録音または文字で送れます。lightphotos.appを開きます",
     metadata_title: "メタデータ",
     info_tab_tip: "写真のメタデータ (I)",
     info_no_selection: "写真が選択されていません",
@@ -1010,5 +1012,6 @@ pub static JA: Strings = Strings {
         zoom: "拡大/縮小",
         help: "ヘルプ",
         keyboard_shortcuts: "キーボードショートカット",
+        send_feedback: "フィードバックを送信…",
     },
 };
