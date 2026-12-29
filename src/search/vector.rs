@@ -279,11 +279,18 @@ impl QueryEncoder {
 const MATCH_MARGIN: f32 = 0.044;
 
 /// Below this cosine nothing is a match, so a search for something no photo
-/// shows comes back empty rather than with the least wrong photos. On 23
-/// photos the best score was at most 0.068 for each of 13 queries nothing
-/// there showed, and at least 0.092 for each of 10 something did.
-/// Those were seen as center crops. Squeezed whole, 298 photos from 1.2:1 to
-/// 2:1 gave the same precision and recall at this floor, within 0.002.
+/// shows brings up few photos or none, not the least wrong ones. Measured on
+/// 2,000 labelled COCO val2017 photos in folders of 300, with the margin above:
+///
+/// | floor | precision | recall | valid searches left empty | photos shown for an absent thing |
+/// |-------|-----------|--------|---------------------------|----------------------------------|
+/// | 0.07  | 0.74      | 0.71   | 1%                        | 5.2                              |
+/// | 0.08  | 0.80      | 0.67   | 4%                        | 2.5                              |
+/// | 0.09  | 0.87      | 0.61   | 10%                       | 0.6                              |
+///
+/// The searches were COCO's 80 object names, and a photo was right when the
+/// object fills 1% of it. The number shown for an absent thing grows with the
+/// folder. Of 500 searches by a photo's caption, 98% found the photo at 0.08.
 const MATCH_FLOOR: f32 = 0.08;
 
 /// The highest cosine of `query` with a photo's vectors. Every vector is unit

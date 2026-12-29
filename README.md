@@ -23,6 +23,26 @@ Keyboard shortcuts are in [`docs/KEYBOARD_SHORTCUTS.md`](docs/KEYBOARD_SHORTCUTS
 (or press `?` in the app). The architecture diagrams are in
 [`docs/SYSTEM_DIAGRAM.md`](docs/SYSTEM_DIAGRAM.md).
 
+## Search
+
+The Grid can find photos in the open folder by what they show: type "dog on a
+beach" and press `Enter`. Matches show best first, and the star, flag and label
+filters narrow them further.
+
+Search is off until you turn it on, when the app asks or in Settings
+(`Cmd`+`,`) under Search. Searching by what a photo shows needs a model, a
+1.5 GB download the app asks about separately. Without it, Search finds file
+names, and on macOS single words for what the system sees in a photo, such as
+"dog".
+
+LightPhotos indexes the folders in your catalog in the background, when you
+aren't busy in the app and the computer isn't on battery. Photos are searched on
+your own computer and never uploaded. The index is one file in the catalog, not
+in your photo folders.
+
+Search is in the downloaded desktop app, not in the browser or the App Store
+build.
+
 ## Apple Photos
 
 On a Mac, the Apple Photos button (or File > Apple Photos) shows your Photos
