@@ -24,11 +24,12 @@ The Linux and wasm branches typecheck and lint locally:
 ```sh
 CC_x86_64_unknown_linux_gnu=clang AR_x86_64_unknown_linux_gnu=ar \
 CFLAGS_x86_64_unknown_linux_gnu="-isystem $(xcrun --show-sdk-path)/usr/include" \
+LIBSQLITE3_SYS_USE_PKG_CONFIG=1 SQLITE3_LIB_DIR=/usr/lib \
 cargo clippy --all-targets --target x86_64-unknown-linux-gnu -- -D warnings
 bash -c 'source scripts/web-env.sh && cargo clippy --target wasm32-unknown-unknown --bin lightphotos -- -D warnings'
 ```
 
-`clippy` doesn't link or run anything. The non-mac decode tests and `decode_probe`'s fixture suite run only on CI's Linux job, and Windows builds only on CI. `.github/workflows/ci.yml` runs on every push to `main` and every PR; its `cargo fmt --check` and `clippy -D warnings` (on all four targets) block, so run both before committing.
+The SQLite variables skip compiling the bundled SQLite, which the macOS headers can't build; `clippy` doesn't link or run anything. The non-mac decode tests and `decode_probe`'s fixture suite run only on CI's Linux job, and Windows builds only on CI. `.github/workflows/ci.yml` runs on every push to `main` and every PR; its `cargo fmt --check` and `clippy -D warnings` (on all four targets) block, so run both before committing.
 
 ### Browser build
 
