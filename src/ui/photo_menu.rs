@@ -92,6 +92,10 @@ fn photo_menu(ui: &mut egui::Ui, app: &App, cell: Option<usize>, out: &mut Frame
     #[cfg(not(target_arch = "wasm32"))]
     if app.on_results() {
         if ui.button(t.go_to_folder).clicked() {
+            // The photo clicked, which may not be the one under the cursor.
+            if let Some(pos) = cell {
+                out.actions.push(UiAction::Select(pos));
+            }
             out.actions.push(UiAction::GoToFolder);
         }
         top = true;

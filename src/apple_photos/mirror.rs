@@ -151,6 +151,12 @@ pub(super) fn month_index(dir: &Path) -> BTreeMap<String, String> {
     index
 }
 
+/// Whether the month folder `dir` was never brought up to date, so its photos
+/// have no files yet.
+pub(super) fn never_synced(dir: &Path) -> bool {
+    !dir.join(INDEX).exists()
+}
+
 /// The identifier of the photo at `path`.
 pub(super) fn id_of(path: &Path) -> Option<String> {
     let name = path.file_name()?.to_str()?;

@@ -24,6 +24,12 @@ impl App {
         self.history.end();
         self.save_edit_unless_dragging();
         self.request_redraw();
+        // A search's photo finds out only now that its folder is held.
+        if self.on_results() {
+            if let Some(reason) = self.revert_refused_edits() {
+                return Err(CommandError::Failed { reason });
+            }
+        }
         out
     }
 
@@ -744,6 +750,9 @@ impl App {
     /// The one writer of a photo's label for an edit: records the label it
     /// replaces for Undo, then stores the new one.
     fn put_label(&mut self, path: &Path, label: Option<ColorLabel>) {
+        if !self.folder_store.takes_mark(path) {
+            return;
+        }
         let before = self.folder_store.label(path);
         if before != label {
             self.history.note_label(path, before);

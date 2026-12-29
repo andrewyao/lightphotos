@@ -1141,6 +1141,11 @@ records by full path"]
   each other edit is off.
 - A mark in a folder that another program holds is refused, not queued. A
   queued mark that waits for the lock is lost when the app quits.
+  The app keeps at most 64 of these locks, because each is an open file. For
+  more folders it only tries the lock, and the writer thread takes it again.
+- The page searches again when automatic indexing has no photos left.
+- A search does not make the files of an Apple Photos month that nobody
+  opened. The page gives the number of these months.
 - No thumbnail or mask file is written into the folders of the page.
 - An export goes to the folder that the user chose. Without one, Export is off.
 - The page has its own sort (`GridSort::Match`). It is not saved.

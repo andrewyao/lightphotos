@@ -148,7 +148,12 @@ pub(super) fn draw_grid(ui: &mut egui::Ui, app: &mut App, out: &mut FrameOutput)
         // Last frame's scroll offset and viewport height, for keeping a newly
         // selected photo in view.
         let (mut offset, view_h) = viewport(ui.ctx());
-        if let Some(GridScroll::To(y)) = scroll_to {
+        let start = match scroll_to {
+            Some(GridScroll::Top) => Some(0.0),
+            Some(GridScroll::To(y)) => Some(y),
+            Some(GridScroll::ToCursor) | None => None,
+        };
+        if let Some(y) = start {
             offset = y;
             grid_scroll = grid_scroll.scroll_offset(egui::vec2(0.0, y));
         }
@@ -158,7 +163,12 @@ pub(super) fn draw_grid(ui: &mut egui::Ui, app: &mut App, out: &mut FrameOutput)
             let last_sel_id = egui::Id::new("grid_last_sel");
             let prev_sel = ui.ctx().data(|d| d.get_temp::<usize>(last_sel_id));
             ui.ctx().data_mut(|d| d.insert_temp(last_sel_id, sel));
-            if prev_sel != Some(sel) || scroll_to == Some(GridScroll::ToCursor) {
+            let follow = match scroll_to {
+                Some(GridScroll::ToCursor) => true,
+                Some(GridScroll::To(_)) => false,
+                Some(GridScroll::Top) | None => prev_sel != Some(sel),
+            };
+            if follow {
                 let row_h = cell + ui.spacing().item_spacing.y;
                 let top = (sel / cols) as f32 * row_h;
                 let bottom = top + cell;

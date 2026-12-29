@@ -48,6 +48,8 @@ pub struct Matches {
     pub folders: HashSet<FolderKey>,
     /// The folders of a [`Scope::Roots`] search that aren't there.
     pub missing: Vec<PathBuf>,
+    /// Months of Apple Photos with no files to search yet.
+    pub unopened_months: usize,
 }
 
 pub struct QueryPool {
@@ -73,7 +75,7 @@ impl Worker {
             Scope::Photos(photos) => (
                 Listing {
                     photos: photos.clone(),
-                    missing: Vec::new(),
+                    ..Listing::default()
                 },
                 None,
             ),
@@ -115,6 +117,7 @@ impl Worker {
             unindexed,
             folders: HashSet::new(),
             missing: listing.missing,
+            unopened_months: listing.unopened_months,
         };
         if let Some(keys) = indexed {
             found.keep_current(&named, &keys);

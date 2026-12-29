@@ -715,8 +715,11 @@ impl App {
         // for a photo the store no longer holds cannot be saved; landing it
         // only logs a persist error and leaves the undo stack and the patch
         // files out of step. Discard it with a clear notice instead.
-        let kept_in_memory = self.coverage.read_only_photo(&job.path)
-            || self.patches.unsaved_fills(&job.path).is_some();
+        // A search's page counts its folders as read-only for derived files,
+        // but the fill would be lost with the session there, unsaid.
+        let read_only = self.coverage.read_only_photo(&job.path)
+            && !self.folder_store.only_in_results(&job.path);
+        let kept_in_memory = read_only || self.patches.unsaved_fills(&job.path).is_some();
         if !kept_in_memory && !self.folder_store.in_open_folder(&job.path) {
             self.set_status(StatusKind::Error, t.fill_discarded_folder_changed.into());
             return;
@@ -885,6 +888,13 @@ mod tests {
         app.tool = LoupeTool::TouchUp;
         app.poll_generative();
         (app, dir, paths[0].clone())
+    }
+
+    impl App {
+        /// Land a new fill on `photo`, generated before now.
+        pub(in crate::app) fn land_fill_for_test(&mut self, photo: &Path) {
+            self.land_job(job(photo, Target::New), arrived(&[patch(1)]));
+        }
     }
 
     fn arrived(patches: &[Patch]) -> Result<Generated, String> {

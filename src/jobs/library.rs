@@ -163,6 +163,9 @@ pub struct Listing {
     pub photos: Vec<PathBuf>,
     /// The folders asked for that aren't there, as on an unplugged drive.
     pub missing: Vec<PathBuf>,
+    /// Months of Apple Photos whose photos have no files yet. Making them
+    /// asks Photos about each photo, which is too slow for a search.
+    pub unopened_months: usize,
 }
 
 /// List every photo in `roots` and below, each folder once, in path order.
@@ -175,6 +178,10 @@ pub fn list_photos(roots: &[PathBuf]) -> Listing {
             continue;
         }
         each_folder(root.clone(), &mut seen, |dir| {
+            #[cfg(all(target_os = "macos", feature = "apple-photos"))]
+            if crate::apple_photos::is_unopened_month(&dir) {
+                listing.unopened_months += 1;
+            }
             listing
                 .photos
                 .extend_from_slice(Playlist::from_dir(&dir).entries());
@@ -403,6 +410,21 @@ mod tests {
 
     #[cfg(all(target_os = "macos", feature = "apple-photos"))]
     #[test]
+    fn a_search_counts_the_months_of_apple_photos_nobody_opened() {
+        use crate::apple_photos::{kit, root, scan_library, sync_month};
+        let _one = kit::only(&[("A/L0/001", "a.jpg", 20_000), ("B/L0/001", "b.jpg", 20_400)]);
+        scan_library().unwrap();
+        let roots = [root().unwrap().to_path_buf()];
+        let listing = list_photos(&roots);
+        assert_eq!((listing.photos.len(), listing.unopened_months), (0, 2));
+        let library = crate::apple_photos::list_library().unwrap().unwrap();
+        sync_month(&library.months()[0]).unwrap();
+        let listing = list_photos(&roots);
+        assert_eq!((listing.photos.len(), listing.unopened_months), (1, 1));
+    }
+
+    #[cfg(all(target_os = "macos", feature = "apple-photos"))]
+    #[test]
     fn every_month_of_apple_photos_is_walked_only_with_permission() {
         use crate::apple_photos::{kit, root};
         let _one = kit::only(&[("A/L0/001", "a.jpg", 20_000), ("B/L0/001", "b.jpg", 20_400)]);
@@ -414,6 +436,7 @@ mod tests {
         kit::library().access = kit::Access::Granted;
         let found = run(&catalog, Scope::Roots(vec![root.clone()]));
         assert_eq!(found.len(), 2);
+        assert_eq!(list_photos(std::slice::from_ref(&root)).unopened_months, 0);
         assert!(found[0].dir > found[1].dir, "newest first");
         assert!(found.iter().all(|f| f.changed && f.todo.len() == 1));
         assert!(kit::library().downloads.is_empty());

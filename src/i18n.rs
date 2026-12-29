@@ -1024,6 +1024,7 @@ pub struct Strings {
     pub sort_match: &'static str,
     /// The folders, joined.
     pub search_missing: fn(&str) -> String,
+    pub search_unopened_months: fn(usize) -> String,
     pub export_results_need_folder: &'static str,
     pub no_search_matches: &'static str,
     pub info_folder: &'static str,

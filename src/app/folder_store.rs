@@ -546,10 +546,12 @@ impl App {
     /// refused, and say why. In a read-only folder the edit controls are
     /// off, so only a job result from before the visit gets this far; a
     /// search's photo finds out who holds its folder when it is marked.
-    pub(crate) fn revert_refused_edits(&mut self) {
+    ///
+    /// Gives the reason when a mark was refused for its folder's holder.
+    pub(crate) fn revert_refused_edits(&mut self) -> Option<String> {
         let refused = self.folder_store.take_refused();
         if refused.is_empty() {
-            return;
+            return None;
         }
         for p in &refused {
             self.reconcile_photo(p);
@@ -562,11 +564,13 @@ impl App {
         if let Some(by) = self.folder_store.take_refused_by() {
             self.recompute_visible();
             self.resync_loupe_selection();
-            self.set_status(StatusKind::Error, by.read_only_text());
+            let why = by.read_only_text();
+            self.set_status(StatusKind::Error, why.clone());
             self.request_redraw();
-            return;
+            return Some(why);
         }
         self.refuse_if_read_only();
+        None
     }
 
     /// Whether a rating or flag goes to `action_paths` rather than the one
@@ -610,6 +614,9 @@ impl App {
     /// The one writer of a photo's rating for an edit: records the rating it
     /// replaces for Undo, then stores the new one.
     fn put_rating(&mut self, path: &Path, stars: u8) {
+        if !self.folder_store.takes_mark(path) {
+            return;
+        }
         let before = self.rating_of(path);
         if before != stars {
             self.history.note_rating(path, before);
@@ -649,6 +656,9 @@ impl App {
     /// The one writer of a photo's flag for an edit: records the flag it
     /// replaces for Undo, then stores the new one.
     pub(super) fn put_flag(&mut self, path: &Path, flag: Option<Flag>) {
+        if !self.folder_store.takes_mark(path) {
+            return;
+        }
         let before = self.folder_store.flag(path);
         if before != flag {
             self.history.note_flag(path, before);

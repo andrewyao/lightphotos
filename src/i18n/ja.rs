@@ -838,6 +838,7 @@ pub static JA: Strings = Strings {
     go_to_folder: "フォルダへ移動",
     sort_match: "一致度",
     search_missing: |folders| format!("利用できないため検索していません：{folders}"),
+    search_unopened_months: |n| format!("まだ開いていないApple写真の{n}か月分は検索していません"),
     export_results_need_folder: "これらの写真を書き出すフォルダを選択してください。",
     no_search_matches: "検索に一致する写真がありません",
     info_folder: "フォルダ",

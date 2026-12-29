@@ -822,6 +822,7 @@ pub static KO: Strings = Strings {
     go_to_folder: "폴더로 이동",
     sort_match: "일치도",
     search_missing: |folders| format!("사용할 수 없어 검색하지 않았어요: {folders}"),
+    search_unopened_months: |n| format!("아직 열지 않은 Apple 사진 {n}개월은 검색하지 않았어요"),
     export_results_need_folder: "이 사진을 내보낼 폴더를 선택하세요.",
     no_search_matches: "검색과 일치하는 사진이 없어요",
     info_folder: "폴더",

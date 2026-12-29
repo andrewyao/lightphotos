@@ -33,6 +33,12 @@ pub(crate) fn is_month(dir: &Path) -> bool {
     root().is_some_and(|r| mirror::month_name(r, dir).is_some())
 }
 
+/// Whether `dir` is a month whose photos have no files yet, since nobody
+/// opened it and no walk reached it.
+pub(crate) fn is_unopened_month(dir: &Path) -> bool {
+    is_month(dir) && mirror::never_synced(dir)
+}
+
 /// Lists the library and makes a folder for each month in it. Returns the
 /// mirror's top folder.
 pub(crate) fn scan_library() -> Result<PathBuf, String> {

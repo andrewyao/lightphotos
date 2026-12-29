@@ -814,6 +814,7 @@ pub static ZH_HANS: Strings = Strings {
     go_to_folder: "前往文件夹",
     sort_match: "匹配度",
     search_missing: |folders| format!("无法使用，因此未搜索：{folders}"),
+    search_unopened_months: |n| format!("未搜索 Apple 照片中尚未打开的 {n} 个月"),
     export_results_need_folder: "请选择用于导出这些照片的文件夹。",
     no_search_matches: "没有符合搜索的照片",
     info_folder: "文件夹",

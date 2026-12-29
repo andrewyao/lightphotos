@@ -844,6 +844,10 @@ pub static EN: Strings = Strings {
     go_to_folder: "Go to Folder",
     sort_match: "Best Match",
     search_missing: |folders| format!("Not searched, because it isn't available: {folders}"),
+    search_unopened_months: |n| match n {
+        1 => "Not searched: 1 Apple Photos month you haven't opened yet".into(),
+        n => format!("Not searched: {n} Apple Photos months you haven't opened yet"),
+    },
     export_results_need_folder: "Choose a folder to export these photos to.",
     no_search_matches: "No photos match the search",
     info_folder: "Folder",

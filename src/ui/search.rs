@@ -122,7 +122,14 @@ fn field(ui: &mut egui::Ui, app: &App, scope: SearchScope, width: f32) -> Option
 
 /// The folders a search of the catalog could not look in.
 pub(super) fn missing(ui: &mut egui::Ui, app: &App) {
-    if !app.on_results() || app.search_missing().is_empty() {
+    if !app.on_results() {
+        return;
+    }
+    let months = app.search_unopened_months();
+    if months > 0 {
+        form::hint(ui, &(t().search_unopened_months)(months));
+    }
+    if app.search_missing().is_empty() {
         return;
     }
     let names: Vec<String> = app

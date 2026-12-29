@@ -38,16 +38,19 @@ struct Place {
 /// Where the Grid scrolls on its next frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum GridScroll {
+    /// The top, or as far down as shows a newly selected photo.
+    Top,
+    /// Exactly there, though the selected photo be out of view.
+    #[cfg_attr(
+        target_arch = "wasm32",
+        allow(dead_code, reason = "only a search's page puts a place back")
+    )]
     To(f32),
     #[cfg_attr(
         target_arch = "wasm32",
         allow(dead_code, reason = "only a search's photo is gone to")
     )]
     ToCursor,
-}
-
-impl GridScroll {
-    pub(crate) const TOP: GridScroll = GridScroll::To(0.0);
 }
 
 impl App {
@@ -117,7 +120,7 @@ impl App {
         self.mode = ViewMode::Grid;
         self.recompute_visible();
         self.select_place(&place);
-        self.start_grid(if again { place.scroll } else { GridScroll::TOP });
+        self.start_grid(if again { place.scroll } else { GridScroll::Top });
         if let Some(history) = history {
             self.history = history;
         }
@@ -538,6 +541,115 @@ pub(super) mod tests {
         two.app.handle_key(KeyCode::Digit4);
         two.flush();
         assert_eq!(rating(&b), Some(4), "tried again once it is free");
+    }
+
+    #[test]
+    fn a_refused_mark_fails_and_leaves_no_undo_step() {
+        let mut two = Two::new("results-held-undo");
+        let (a, b) = (two.a[0].clone(), two.b[0].clone());
+        let _other = FolderLock::try_acquire(b.parent().unwrap(), Writer::Mcp).unwrap();
+        two.search(&[&b, &a]);
+        two.app.select_single(1);
+        two.app.run(rate(5)).unwrap();
+        two.app.select_single(0);
+        assert!(matches!(
+            two.app.run(rate(4)),
+            Err(CommandError::Failed { .. })
+        ));
+        assert_eq!(two.app.ratings.get(&b), None);
+        two.app.run(Command::Undo).unwrap();
+        two.flush();
+        assert_eq!(rating(&a), None, "undo took back the mark that was made");
+    }
+
+    #[test]
+    fn a_fill_that_lands_on_the_page_is_discarded_and_says_so() {
+        let mut two = Two::new("results-fill");
+        let (a, b) = (two.a[0].clone(), two.b[0].clone());
+        two.search(&[&a, &b]);
+        two.app.land_fill_for_test(&a);
+        assert!(two.app.fills_of(&a).is_empty());
+        assert_eq!(
+            two.app.status_text(),
+            Some(crate::i18n::t().fill_discarded_folder_changed)
+        );
+    }
+
+    #[test]
+    fn go_to_folder_in_the_menu_takes_the_photo_clicked() {
+        let mut two = Two::new("results-menu");
+        let (a, b) = (two.a[0].clone(), two.b[1].clone());
+        two.search(&[&a, &b]);
+        two.app.selected = (0..2).collect();
+        two.app.sel = Some(1);
+        let window = egui::vec2(1100.0, 800.0);
+        // What a cell shows before its thumbnail, the first cell's first.
+        let at = settled_at(&mut two.app, window).pos_of("…");
+        let click = |pos, button| {
+            let press = |pressed| egui::Event::PointerButton {
+                pos,
+                button,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            vec![egui::Event::PointerMoved(pos), press(true), press(false)]
+        };
+        let right = click(at, egui::PointerButton::Secondary);
+        let _ = crate::app::test_support::frame(&mut two.app, right);
+        let item = settled_at(&mut two.app, window).pos_of_near("Go to Folder", at);
+        let left = click(item, egui::PointerButton::Primary);
+        let (actions, _) = crate::app::test_support::frame(&mut two.app, left);
+        assert!(
+            matches!(
+                actions[..],
+                [
+                    crate::ui::UiAction::Select(0),
+                    crate::ui::UiAction::GoToFolder
+                ]
+            ),
+            "{} actions",
+            actions.len()
+        );
+    }
+
+    /// The Grid drawn once, as a frame does.
+    fn draw(app: &mut App) -> f32 {
+        let ctx = app.egui_ctx.clone();
+        let _ = settled_at(app, egui::vec2(1100.0, 800.0));
+        crate::ui::grid_offset(&ctx)
+    }
+
+    #[test]
+    fn leaving_puts_the_scroll_back_with_the_selected_photo_out_of_view() {
+        let root = temp_folder("results-scroll");
+        for i in 0..400 {
+            std::fs::write(root.join(format!("{i:03}.jpg")), []).unwrap();
+        }
+        let mut app = App::new(None);
+        app.add_root(&root);
+        load_folder(&mut app, &root);
+        app.select_single(3);
+        draw(&mut app);
+        app.grid_scroll = Some(GridScroll::To(2000.0));
+        draw(&mut app);
+        let before = draw(&mut app);
+        assert!(before > 1000.0, "{before}");
+        let photo = root.join("000.jpg");
+        let id = app.pretend_search_of("a cat", SearchScope::Catalog);
+        let matches = Matches {
+            folders: FolderKey::of_photo(&photo).into_iter().collect(),
+            photos: vec![photo],
+            ..Matches::default()
+        };
+        app.land_search(id, Ok(matches));
+        wait_for_folder_store(&mut app);
+        app.select_single(0);
+        draw(&mut app);
+        app.leave_results();
+        wait_for_folder_store(&mut app);
+        draw(&mut app);
+        assert_eq!(draw(&mut app), before);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

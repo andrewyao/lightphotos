@@ -460,6 +460,15 @@ impl FolderStore {
         self.dir().is_some() && self.groups.is_none() && !self.no_access
     }
 
+    /// Whether `path`'s folder is kept from derived files only because a
+    /// search shows its photos, and is not itself read-only.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn only_in_results(&self, path: &Path) -> bool {
+        crate::sidecar::FolderKey::of_photo(path).is_some_and(|key| {
+            self.result_folders.contains(&key) && !self.read_only_folders.contains(&key)
+        })
+    }
+
     /// The folders no derived file is written into: every one opened
     /// read-only this session and not since writable, and those of the
     /// search's photos on show.
@@ -565,6 +574,12 @@ impl FolderStore {
         }
         self.refused.push(path.to_path_buf());
         true
+    }
+
+    /// Whether a star, flag or label on `path` goes ahead, asked before Undo
+    /// records it. A refused one is noted, as a refused write is.
+    pub(crate) fn takes_mark(&mut self, path: &Path) -> bool {
+        !self.refuse(path, &Patch::Rating(None))
     }
 
     /// Hold the lock of `path`'s folder for a mark. A folder another program

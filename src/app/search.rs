@@ -130,6 +130,7 @@ mod native {
         unindexed: Vec<PathBuf>,
         /// Catalog folders that weren't there to search.
         missing: Vec<PathBuf>,
+        unopened_months: usize,
     }
 
     struct Download {
@@ -666,12 +667,13 @@ mod native {
                         ranks: None,
                         unindexed: m.unindexed,
                         missing: m.missing,
+                        unopened_months: m.unopened_months,
                     };
                     match query.scope {
                         SearchScope::Folder => {
                             found.ranks = Some(m.photos.into_iter().zip(0..).collect());
                             query.found = Some(found);
-                            self.grid_scroll = Some(crate::app::results::GridScroll::TOP);
+                            self.grid_scroll = Some(crate::app::results::GridScroll::Top);
                             self.recompute_visible();
                         }
                         SearchScope::Catalog => {
@@ -739,6 +741,15 @@ mod native {
                 .as_ref()
                 .and_then(|q| q.found.as_ref())
                 .map_or(&[], |f| &f.missing)
+        }
+
+        /// How many months of Apple Photos had no files yet to search.
+        pub(crate) fn search_unopened_months(&self) -> usize {
+            self.search
+                .query
+                .as_ref()
+                .and_then(|q| q.found.as_ref())
+                .map_or(0, |f| f.unopened_months)
         }
 
         /// The photos the search shown could not look at.

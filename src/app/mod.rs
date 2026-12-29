@@ -1084,7 +1084,7 @@ impl App {
             grid_range: (0, 0),
             cell_rects: Vec::new(),
             badge_rects: Vec::new(),
-            grid_scroll: Some(results::GridScroll::TOP),
+            grid_scroll: Some(results::GridScroll::Top),
             #[cfg(not(target_arch = "wasm32"))]
             results: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -1560,7 +1560,7 @@ impl App {
         self.set_anchor(&dir, true);
         self.folder_sel = Some(dir);
         self.update_window_title();
-        self.start_grid(results::GridScroll::TOP);
+        self.start_grid(results::GridScroll::Top);
     }
 
     /// Draw a new playlist's Grid from `scroll`.

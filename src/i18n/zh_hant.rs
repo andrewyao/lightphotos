@@ -821,6 +821,7 @@ pub static ZH_HANT: Strings = Strings {
     go_to_folder: "前往資料夾",
     sort_match: "符合度",
     search_missing: |folders| format!("無法使用，因此未搜尋：{folders}"),
+    search_unopened_months: |n| format!("未搜尋 Apple 照片中尚未打開的 {n} 個月"),
     export_results_need_folder: "請選擇用來輸出這些照片的資料夾。",
     no_search_matches: "沒有符合搜尋的照片",
     info_folder: "資料夾",
