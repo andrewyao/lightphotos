@@ -556,7 +556,10 @@ mod tests {
     /// With no session at all, a catalog's first folder that exists opens.
     #[test]
     fn without_a_session_the_first_listed_folder_opens() {
-        let (gone, here) = (PathBuf::from("/lightphotos-no-such-folder"), tree("first"));
+        let (gone, here) = (
+            PathBuf::from("/lightphotos-no-such-folder"),
+            tree("first-listed"),
+        );
         let mut app = app_listing(&[&gone, &here]);
         app.restore_last_session();
         assert_eq!(app.folder_sel.as_deref(), Some(here.as_path()));
