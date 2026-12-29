@@ -24,6 +24,18 @@ mod writeback;
 pub(crate) use writeback::{changed_onto, LoadMark, Patch};
 use writeback::{WriteOp, Writeback};
 
+/// What the store holds the records of.
+enum Showing {
+    Nothing,
+    /// The active directory. Its records are [`FolderStore::images`].
+    Folder(PathBuf),
+    /// A search's photos, from many folders, by full path since file names
+    /// repeat. They take marks and no other edit. `None` until their
+    /// sidecars have been read.
+    #[cfg(not(target_arch = "wasm32"))]
+    Results(Option<HashMap<PathBuf, ImageRecord>>),
+}
+
 /// Records for the active directory, backed by its sidecar files. `images`
 /// is a read cache keyed by filename, so it answers only for photos in the
 /// active directory. See [`FolderStore::cache_key`].
@@ -36,8 +48,7 @@ pub struct FolderStore {
     /// background load must not overwrite these. It covers removals, which
     /// look the same as "not loaded yet" in `images`.
     dirty: HashSet<OsString>,
-    /// The active directory. `None` before the first folder opens.
-    dir: Option<PathBuf>,
+    showing: Showing,
     /// The latest persist failure, drained by [`FolderStore::take_error`] into a
     /// toast.
     last_error: Option<String>,
@@ -81,6 +92,13 @@ pub struct FolderStore {
     no_access: bool,
     /// See [`FolderStore::take_refused`].
     refused: Vec<PathBuf>,
+    /// Who held the folder of a mark refused on a search's photo.
+    #[cfg(not(target_arch = "wasm32"))]
+    refused_by: Option<HeldBy>,
+    /// The folders of the search's photos on show. The store holds none of
+    /// their locks, so no derived file is written into them.
+    #[cfg(not(target_arch = "wasm32"))]
+    result_folders: HashSet<crate::sidecar::FolderKey>,
 
     /// The active folder's File System Access handle. wasm32 has no OS paths,
     /// so sidecar I/O goes through this.
@@ -97,7 +115,7 @@ impl FolderStore {
             images: HashMap::new(),
             groups: None,
             dirty: HashSet::new(),
-            dir: None,
+            showing: Showing::Nothing,
             last_error: None,
             last_notice: None,
             sort_revision: 0,
@@ -122,6 +140,10 @@ impl FolderStore {
             #[cfg(target_arch = "wasm32")]
             no_access: false,
             refused: Vec::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            refused_by: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            result_folders: HashSet::new(),
             #[cfg(target_arch = "wasm32")]
             wasm_dir_handle: None,
         }
@@ -242,6 +264,7 @@ impl FolderStore {
     ) -> LoadMark {
         #[cfg(not(target_arch = "wasm32"))]
         {
+            self.result_folders.clear();
             self.forget_undecided();
             // A folder opened again may be on another volume now (an SD
             // card mounted at the same path), so its key is worked out afresh.
@@ -257,11 +280,68 @@ impl FolderStore {
         {
             self.no_access = false;
         }
-        self.dir = Some(dir.to_path_buf());
+        self.showing = Showing::Folder(dir.to_path_buf());
         self.images.clear();
         self.groups = None;
         self.dirty.clear();
         self.writeback.begin_load()
+    }
+
+    /// Leave the active directory and hold the records of a search's photos,
+    /// which lie in `folders`, once [`FolderStore::apply_results`] brings
+    /// them. The mark is as [`FolderStore::switch_dir`]'s.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
+    pub(crate) fn show_results(&mut self, folders: HashSet<crate::sidecar::FolderKey>) -> LoadMark {
+        self.leave_dir();
+        self.result_folders = folders;
+        self.showing = Showing::Results(None);
+        self.images.clear();
+        self.groups = None;
+        self.dirty.clear();
+        self.writeback.begin_load()
+    }
+
+    /// Take the sidecars [`load_records`] read for `photos`, brought up to
+    /// date with the writes still queued. `wanted` is whether they are for
+    /// the search on show.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn apply_results(
+        &mut self,
+        mark: LoadMark,
+        photos: &[PathBuf],
+        loaded: RecordLoad,
+        wanted: bool,
+    ) {
+        if wanted && matches!(self.showing, Showing::Results(_)) {
+            let mut records = loaded.records;
+            for photo in photos {
+                let mut rec = records.remove(photo).unwrap_or_default();
+                self.writeback.overlay_photo(photo, mark, &mut rec);
+                if !rec.is_empty() {
+                    records.insert(photo.clone(), rec);
+                }
+            }
+            self.showing = Showing::Results(Some(records));
+            self.sort_revision += 1;
+            if loaded.skipped > 0 {
+                self.last_error = Some(skipped_message(loaded.skipped));
+            }
+        }
+        self.writeback.end_load(mark);
+    }
+
+    /// Whether a search's photos are on show and their marks can change.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn results_loaded(&self) -> bool {
+        matches!(self.showing, Showing::Results(Some(_)))
+    }
+
+    fn dir(&self) -> Option<&Path> {
+        match &self.showing {
+            Showing::Folder(dir) => Some(dir),
+            _ => None,
+        }
     }
 
     /// Take in the open folder's visit: the derived-file writers' set and
@@ -359,7 +439,7 @@ impl FolderStore {
     /// have loaded.
     #[cfg(target_arch = "wasm32")]
     pub(crate) fn editable(&self) -> bool {
-        self.dir.is_some() && self.groups.is_some() && !self.no_access
+        self.dir().is_some() && self.groups.is_some() && !self.no_access
     }
 
     /// Whether the open folder's lock is still being tried, once a frame.
@@ -377,13 +457,18 @@ impl FolderStore {
 
     #[cfg(target_arch = "wasm32")]
     pub(crate) fn opening(&self) -> bool {
-        self.dir.is_some() && self.groups.is_none() && !self.no_access
+        self.dir().is_some() && self.groups.is_none() && !self.no_access
     }
 
-    /// Every folder opened read-only this session and not since writable.
+    /// The folders no derived file is written into: every one opened
+    /// read-only this session and not since writable, and those of the
+    /// search's photos on show.
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn read_only_folders(&self) -> &HashSet<crate::sidecar::FolderKey> {
-        &self.read_only_folders
+    pub(crate) fn read_only_folders(&self) -> HashSet<crate::sidecar::FolderKey> {
+        self.read_only_folders
+            .union(&self.result_folders)
+            .cloned()
+            .collect()
     }
 
     /// At quit, after the flush: let go of every folder whose writes have
@@ -426,6 +511,7 @@ impl FolderStore {
     /// writes have landed.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn leave_dir(&mut self) {
+        self.result_folders.clear();
         self.forget_undecided();
         self.locks.leave();
         // Before the visit, so a read-only folder left stays in the set.
@@ -446,15 +532,56 @@ impl FolderStore {
         std::mem::take(&mut self.refused)
     }
 
+    /// Who held the folder of a refused mark, when that is why, since the
+    /// last call.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn take_refused_by(&mut self) -> Option<HeldBy> {
+        self.refused_by.take()
+    }
+
     /// Refuse an edit to `path` in the open folder while it takes none
-    /// (read-only, or still opening or loading), before anything changes.
-    /// True when refused.
-    fn refuse(&mut self, path: &Path) -> bool {
+    /// (read-only, or still opening or loading), or one a search's photo
+    /// doesn't take, before anything changes. True when refused.
+    fn refuse(
+        &mut self,
+        path: &Path,
+        #[cfg_attr(
+            target_arch = "wasm32",
+            allow(unused_variables, reason = "the browser build has no search")
+        )]
+        patch: &Patch,
+    ) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Showing::Results(records) = &self.showing {
+            let marks = matches!(patch, Patch::Rating(_) | Patch::Flag(_) | Patch::Label(_));
+            let taken = marks && records.is_some() && self.hold_for_mark(path);
+            if !taken {
+                self.refused.push(path.to_path_buf());
+            }
+            return !taken;
+        }
         if self.editable() || !self.in_open_folder(path) {
             return false;
         }
         self.refused.push(path.to_path_buf());
         true
+    }
+
+    /// Hold the lock of `path`'s folder for a mark. A folder another program
+    /// holds refuses it: a parked write may still be waiting at quit, and
+    /// would be lost.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn hold_for_mark(&mut self, path: &Path) -> bool {
+        let held = crate::sidecar::FolderKey::of_photo(path)
+            .ok_or(HeldBy::Unlockable)
+            .and_then(|key| self.locks.hold_for_write(&key));
+        match held {
+            Ok(()) => true,
+            Err(by) => {
+                self.refused_by = Some(by);
+                false
+            }
+        }
     }
 
     /// Whether `path`'s folder is the open one, however either is spelled.
@@ -483,7 +610,7 @@ impl FolderStore {
     /// Whether `dir` is the directory represented by the in-memory cache.
     #[cfg(target_arch = "wasm32")]
     pub(crate) fn is_active_dir(&self, dir: &Path) -> bool {
-        self.dir.as_deref() == Some(dir)
+        self.dir() == Some(dir)
     }
 
     /// Merge a background load into the cache if `dir` is still active.
@@ -511,7 +638,7 @@ impl FolderStore {
         if loaded.skipped > 0 {
             self.last_error = Some(skipped_message(loaded.skipped));
         }
-        if self.dir.as_deref() == Some(dir) {
+        if self.dir() == Some(dir) {
             self.sort_revision += 1;
             self.marks_revision += 1;
             for (name, rec) in loaded.images {
@@ -543,7 +670,10 @@ impl FolderStore {
         if writes.is_empty() {
             return Ok(());
         }
-        let dir = self.dir.clone().ok_or(GroupWriteRefused::NoFolder)?;
+        let dir = self
+            .dir()
+            .map(Path::to_path_buf)
+            .ok_or(GroupWriteRefused::NoFolder)?;
         if let Some(by) = self.read_only() {
             return Err(GroupWriteRefused::ReadOnly(by));
         }
@@ -600,7 +730,7 @@ impl FolderStore {
     /// should read. `None` until the directory's load has landed, so a mark
     /// made while loading never projects a partial directory.
     pub(crate) fn dir_marks(&self) -> Option<(&Path, DirMarks)> {
-        let dir = self.dir.as_deref()?;
+        let dir = self.dir()?;
         self.groups.as_ref()?;
         let marks = self
             .images
@@ -622,14 +752,45 @@ impl FolderStore {
     /// directory. Camera filenames repeat across folders, so a photo elsewhere
     /// must never read or overwrite the active directory's same-named record.
     fn cache_key<'p>(&self, path: &'p Path) -> Option<&'p OsStr> {
-        match self.dir.as_deref() {
+        match self.dir() {
             Some(dir) if path.parent() == Some(dir) => path.file_name(),
             _ => None,
         }
     }
 
     fn record(&self, path: &Path) -> Option<&ImageRecord> {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Showing::Results(records) = &self.showing {
+            return records.as_ref()?.get(path);
+        }
         self.cache_key(path).and_then(|n| self.images.get(n))
+    }
+
+    /// Take `path`'s record out of memory, to change it or drop it.
+    fn take_record(&mut self, path: &Path) -> Option<ImageRecord> {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Showing::Results(records) = &mut self.showing {
+            return records.as_mut()?.remove(path);
+        }
+        let name = self.cache_key(path)?.to_os_string();
+        self.images.remove(&name)
+    }
+
+    /// Hold `rec` as `path`'s record. An empty one is not held.
+    fn hold_record(&mut self, path: &Path, rec: ImageRecord) {
+        if rec.is_empty() {
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Showing::Results(records) = &mut self.showing {
+            if let Some(records) = records {
+                records.insert(path.to_path_buf(), rec);
+            }
+            return;
+        }
+        if let Some(name) = self.cache_key(path).map(OsStr::to_os_string) {
+            self.images.insert(name, rec);
+        }
     }
 
     pub fn get(&self, path: &Path) -> Option<u8> {
@@ -792,8 +953,8 @@ impl FolderStore {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn forget_photos(&mut self, paths: &[PathBuf]) {
         for path in paths {
+            self.take_record(path);
             if let Some(name) = self.cache_key(path).map(OsStr::to_os_string) {
-                self.images.remove(&name);
                 self.dirty.insert(name);
                 self.marks_revision += 1;
             }
@@ -838,7 +999,7 @@ impl FolderStore {
     /// anything changes, while the open folder takes no edit: read-only, or
     /// not loaded yet (on every target).
     pub(crate) fn update(&mut self, path: &Path, patch: Patch) {
-        if self.refuse(path) {
+        if self.refuse(path, &patch) {
             return;
         }
         self.apply_change(path, patch);
@@ -868,36 +1029,38 @@ impl FolderStore {
 
     #[cfg(target_arch = "wasm32")]
     fn visit_open(&self) -> bool {
-        self.dir.is_some() && self.read_only().is_none()
+        self.dir().is_some() && self.read_only().is_none()
     }
 
     fn apply_change(&mut self, path: &Path, patch: Patch) {
-        let Some(name) = self.cache_key(path).map(OsStr::to_os_string) else {
+        #[cfg(not(target_arch = "wasm32"))]
+        let on_results = matches!(self.showing, Showing::Results(_));
+        #[cfg(target_arch = "wasm32")]
+        let on_results = false;
+        let name = self.cache_key(path).map(OsStr::to_os_string);
+        if name.is_none() && !on_results {
             self.note_persist_error(format!("{} is not in the open folder", path.display()));
             return;
-        };
-        self.dirty.insert(name.clone());
-        let before = self.images.remove(&name).unwrap_or_default();
+        }
+        let before = self.take_record(path).unwrap_or_default();
         let mut rec = before.clone();
         let sorted_by = (rec.rating, rec.edited);
         let marked = PhotoMarks::of(&rec);
         if let Err(e) = patch.apply(&mut rec) {
             self.note_persist_error(format!("could not change {}: {e}", path.display()));
-            self.dirty.remove(&name);
-            if !before.is_empty() {
-                self.images.insert(name, before);
-            }
+            self.hold_record(path, before);
             return;
         }
+        // A load that lands later must not replace what this changes.
+        self.dirty.extend(name);
         if (rec.rating, rec.edited) != sorted_by {
             self.sort_revision += 1;
         }
-        if PhotoMarks::of(&rec) != marked {
+        // The catalog copies the marks of a folder, and there is none here.
+        if PhotoMarks::of(&rec) != marked && !on_results {
             self.marks_revision += 1;
         }
-        if !rec.is_empty() {
-            self.images.insert(name, rec);
-        }
+        self.hold_record(path, rec);
         // The cache's copy before the change goes along, for a sidecar on
         // disk that turns out unreadable (see `writeback::perform`).
         self.enqueue(path, WriteOp::patch(patch, Some(before)));
@@ -1026,6 +1189,36 @@ pub(crate) struct SidecarLoad {
     pub images: HashMap<OsString, ImageRecord>,
     pub groups: Vec<(GroupId, SavedGroup)>,
     pub skipped: usize,
+}
+
+/// The sidecars of a search's photos, plus a count of unreadable ones.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) struct RecordLoad {
+    pub records: HashMap<PathBuf, ImageRecord>,
+    pub skipped: usize,
+}
+
+/// Read each of `photos`' own sidecar. Runs on a background thread.
+#[cfg(not(target_arch = "wasm32"))]
+#[hotpath::measure]
+pub(crate) fn load_records(photos: &[PathBuf]) -> RecordLoad {
+    let mut load = RecordLoad {
+        records: HashMap::new(),
+        skipped: 0,
+    };
+    for photo in photos {
+        match crate::sidecar::read_record(photo) {
+            Ok(rec) if rec.is_empty() => {}
+            Ok(rec) => {
+                load.records.insert(photo.clone(), rec);
+            }
+            Err(e) => {
+                eprintln!("[folder store] unreadable sidecar: {e}");
+                load.skipped += 1;
+            }
+        }
+    }
+    load
 }
 
 /// Read every sidecar in `dir/.lightphotos/` and its `groups/`. Needs no

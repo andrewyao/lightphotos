@@ -13,6 +13,10 @@ use super::*;
 pub(super) fn draw_home(ui: &mut egui::Ui, app: &App, out: &mut FrameOutput) {
     left_panel(ui, app, out);
     draw_develop_rail(ui, app, false, out);
+    #[cfg(not(target_arch = "wasm32"))]
+    if app.search_on() && !app.folder_roots().is_empty() {
+        search_bar(ui, app, out);
+    }
     toolbar::placeholder_toolbar(ui, app);
     toolbar::placeholder_selection_bar(ui);
     content(ui, app, out);
@@ -21,6 +25,22 @@ pub(super) fn draw_home(ui: &mut egui::Ui, app: &App, out: &mut FrameOutput) {
     settings_modal(ui, app, out);
     #[cfg(target_arch = "wasm32")]
     modals::catalog_name_modal(ui, app, out);
+}
+
+/// The search field, where the Grid's title row has it: the catalog can be
+/// searched with no folder open.
+#[cfg(not(target_arch = "wasm32"))]
+fn search_bar(ui: &mut egui::Ui, app: &App, out: &mut FrameOutput) {
+    egui::Panel::top("folder_title").show_inside(ui, |ui| {
+        ui.add_space(font_size::px(ui.style(), 4.0));
+        ui.horizontal(|ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                search::field(ui, app, out);
+                search::status(ui, app, out);
+            });
+        });
+        ui.add_space(font_size::px(ui.style(), 4.0));
+    });
 }
 
 /// The left panel's width, the Grid's minimum for its folder tree.

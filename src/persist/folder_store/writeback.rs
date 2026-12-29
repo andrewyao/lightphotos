@@ -455,20 +455,8 @@ impl Writeback {
                 let Some(name) = path.file_name() else {
                     continue;
                 };
-                // Every change since the mark, in order, onto what the load
-                // read: the disk ends up the same way.
                 let mut rec = images.remove(name).unwrap_or_default();
-                for a in ops {
-                    match &a.op {
-                        // A change that can't apply fails its write, which
-                        // says so; the load's record stands.
-                        WriteOp::Patch(op) => {
-                            let _ = op.patch.apply(&mut rec);
-                        }
-                        WriteOp::Delete => rec = ImageRecord::default(),
-                        WriteOp::PutGroup(_) | WriteOp::DeleteGroup => {}
-                    }
-                }
+                self.overlay_photo(path, mark, &mut rec);
                 if !rec.is_empty() {
                     images.insert(name.to_os_string(), rec);
                 }
@@ -495,6 +483,24 @@ impl Writeback {
         group_writes.sort_by_key(|(seq, _)| *seq);
         for (_, write) in &group_writes {
             groups.apply(write);
+        }
+    }
+
+    /// [`overlay`](Self::overlay) for the one record of `photo`: every change
+    /// since the mark, in order, onto what the load read, so it ends up as
+    /// the disk will.
+    pub(super) fn overlay_photo(&self, photo: &Path, mark: LoadMark, rec: &mut ImageRecord) {
+        let ops = self.authored.get(photo).into_iter().flatten();
+        for a in ops.filter(|a| a.seq >= mark.0) {
+            match &a.op {
+                // A change that can't apply fails its write, which says so;
+                // the load's record stands.
+                WriteOp::Patch(op) => {
+                    let _ = op.patch.apply(rec);
+                }
+                WriteOp::Delete => *rec = ImageRecord::default(),
+                WriteOp::PutGroup(_) | WriteOp::DeleteGroup => {}
+            }
         }
     }
 

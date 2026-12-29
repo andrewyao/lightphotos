@@ -216,18 +216,24 @@ impl App {
     }
 
     /// "LightPhotos - Folder" in the Grid, "LightPhotos - Folder - File (x/y)"
-    /// in the Loupe, "LightPhotos" on the landing page.
+    /// in the Loupe, "LightPhotos" on the landing page. A search's page has
+    /// its name where a folder's goes.
     pub(super) fn window_title(&self) -> String {
         let mut title = String::from("LightPhotos");
         let folder = self
             .folder_sel
             .as_deref()
-            .or_else(|| self.playlist.as_ref().map(Playlist::dir))
+            .or_else(|| self.open_dir())
             .or_else(|| self.shown.path().and_then(|p| p.parent()))
-            .and_then(|d| d.file_name());
-        if let Some(folder) = folder {
+            .and_then(|d| d.file_name())
+            .map(|name| name.to_string_lossy());
+        let place = match self.on_results() {
+            true => Some(crate::i18n::t().search_results.into()),
+            false => folder,
+        };
+        if let Some(place) = place {
             title.push_str(" - ");
-            title.push_str(&folder.to_string_lossy());
+            title.push_str(&place);
         }
         let name = self.shown.path().and_then(|p| p.file_name());
         if let (ViewMode::Loupe, Some(_), Some(name)) = (self.mode, &self.playlist, name) {
@@ -421,7 +427,7 @@ impl App {
         // Reads land in small batches. Sorting the whole folder for each one
         // reshuffles the Grid a hundred times on a cold folder, so sort at
         // most every `META_SORT_EVERY`, and once more when the last lands.
-        if self.sort_order.key.reads_files() {
+        if self.sort_order().key.reads_files() {
             let now = Instant::now();
             let due = self
                 .last_meta_sort

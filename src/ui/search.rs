@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-//! The Grid title row's search field, and beside it what search is doing.
-//! Both sit in a right-to-left row, so the first widget added is rightmost.
+//! The Grid title row's search field, the switch for where it looks, and
+//! beside them what search is doing. They sit in a right-to-left row, so the
+//! first widget added is rightmost.
 
-use super::{font_size, FrameOutput, UiAction};
-use crate::app::App;
+use super::{font_size, form, FrameOutput, UiAction};
+use crate::app::{App, SearchScope};
 use crate::i18n::t;
 
 const FIELD_WIDTH: f32 = 220.0;
@@ -16,8 +17,8 @@ struct Typed {
     on: Option<String>,
 }
 
-/// Enter searches for what is typed. Esc or the clear button shows the whole folder
-/// again. The field follows a search a command starts or a folder change ends.
+/// Enter searches for what is typed. Esc or the clear button ends the search:
+/// the whole folder shows again, or the search's page closes. The field follows a search a command starts or a folder change ends.
 pub(super) fn field(ui: &mut egui::Ui, app: &App, out: &mut FrameOutput) {
     let t = t();
     let id = egui::Id::new("photo_search");
@@ -64,6 +65,45 @@ pub(super) fn field(ui: &mut egui::Ui, app: &App, out: &mut FrameOutput) {
         }
     }
     ui.data_mut(|d| d.insert_temp(id, typed));
+    scope(ui, app, out);
+}
+
+/// Whether the field looks in the whole catalog or only the open folder.
+/// Without a folder there is nothing to choose.
+fn scope(ui: &mut egui::Ui, app: &App, out: &mut FrameOutput) {
+    if !app.has_folder_behind() {
+        return;
+    }
+    let t = t();
+    let name = |scope| match scope {
+        SearchScope::Catalog => t.search_all_folders,
+        SearchScope::Folder => t.search_this_folder,
+    };
+    let now = app.search_scope();
+    egui::ComboBox::from_id_salt("search_scope")
+        .selected_text(name(now))
+        .width(0.0)
+        .show_ui(ui, |ui| {
+            for scope in [SearchScope::Catalog, SearchScope::Folder] {
+                if ui.selectable_label(now == scope, name(scope)).clicked() && now != scope {
+                    out.actions.push(UiAction::SetSearchScope(scope));
+                }
+            }
+        });
+}
+
+/// The folders a search of the catalog could not look in.
+pub(super) fn missing(ui: &mut egui::Ui, app: &App) {
+    if !app.on_results() || app.search_missing().is_empty() {
+        return;
+    }
+    let names: Vec<String> = app
+        .search_missing()
+        .iter()
+        .map(|dir| dir.file_name().unwrap_or(dir.as_os_str()))
+        .map(|name| name.to_string_lossy().into_owned())
+        .collect();
+    form::hint(ui, &(t().search_missing)(&names.join(", ")));
 }
 
 /// The model download, the indexing run or the search under way, or how many
@@ -119,13 +159,15 @@ pub(super) fn get_model(ui: &mut egui::Ui, app: &App, out: &mut FrameOutput) {
     }
 }
 
-/// "n photos not indexed" and a button to index them, when there are any.
+/// "n photos not indexed" and a button to index them, when there are any. No
+/// button for a whole catalog's: that is for automatic indexing, which knows
+/// which photos it would have to download.
 fn unindexed(ui: &mut egui::Ui, app: &App, out: &mut FrameOutput) {
     let n = app.search_unindexed().len();
     if n == 0 {
         return;
     }
-    if ui.small_button(t().index_unindexed).clicked() {
+    if !app.on_results() && ui.small_button(t().index_unindexed).clicked() {
         out.actions.push(UiAction::IndexUnindexed);
     }
     weak(ui, (t().n_not_indexed)(n));

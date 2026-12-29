@@ -27,7 +27,7 @@ pub struct Words(Vec<String>);
 /// How a photo matches, best first.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Hit {
-    /// Every word is in its file name.
+    /// Every word is in its file name, or its folders' where those count.
     Name,
     /// Some word is a label. The least sure of those used.
     Label(f32),
@@ -51,6 +51,8 @@ impl Words {
         self.0.iter().any(|w| has_digit(w))
     }
 
+    /// `name` is the photo's file name, with the folders it lies in before it
+    /// where a search looks at those too.
     pub fn hit(&self, name: &str, labels: &[Label]) -> Option<Hit> {
         if self.0.is_empty() {
             return None;
@@ -159,6 +161,7 @@ mod tests {
         assert!(!named("cat", "location.jpg"), "the start of a word");
         assert!(!named("2", "DSC04259.ARW"), "a digit is in most names");
         assert!(!named("huntington beach", "Huntington-Library_01.jpg"));
+        assert!(named("tokyo 0012", "2024/Tokyo trip/DSC00123.ARW"));
     }
 
     #[test]

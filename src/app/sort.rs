@@ -22,9 +22,12 @@ pub enum GridSort {
     Rating,
     /// When the photo's edits last changed; unedited photos have none.
     Edited,
+    /// How well it matches the search whose page is on show, best first.
+    Match,
 }
 
 impl GridSort {
+    /// Those a folder has, which are remembered.
     const ALL: [GridSort; 8] = [
         Self::Name,
         Self::Time,
@@ -57,7 +60,7 @@ impl GridSort {
     /// shutter and A to Z first; the most of anything else first.
     fn descends_by_default(self) -> bool {
         match self {
-            Self::Name | Self::Time | Self::Shutter => false,
+            Self::Name | Self::Time | Self::Shutter | Self::Match => false,
             Self::Modified | Self::Size | Self::Quality | Self::Rating | Self::Edited => true,
         }
     }
@@ -72,6 +75,7 @@ impl GridSort {
             Self::Quality => "quality",
             Self::Rating => "rating",
             Self::Edited => "edited",
+            Self::Match => "match",
         }
     }
 }
@@ -98,6 +102,17 @@ impl SortOrder {
             key,
             descending: key.descends_by_default(),
         }
+    }
+
+    /// Whether this is the order the playlist is in already: a folder's by
+    /// name, a search's best first.
+    pub(super) fn in_entry_order(self, on_results: bool) -> bool {
+        let key = if on_results {
+            GridSort::Match
+        } else {
+            GridSort::Name
+        };
+        self == SortOrder::by(key)
     }
 
     fn to_pref(self) -> String {
@@ -141,7 +156,12 @@ impl SortOrder {
 }
 
 impl App {
+    /// The order of the photos on show. A search's page has its own.
     pub(crate) fn sort_order(&self) -> SortOrder {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(page) = &self.results {
+            return page.order;
+        }
         self.sort_order
     }
 
@@ -149,7 +169,8 @@ impl App {
     /// keeps its direction.
     pub(super) fn set_sort(&mut self, key: GridSort) {
         if self.mode == ViewMode::Loupe
-            || self.sort_order.key == key
+            || self.sort_order().key == key
+            || (key == GridSort::Match && !self.on_results())
             || self.search_ranks().is_some()
         {
             return;
@@ -164,7 +185,10 @@ impl App {
         if self.mode == ViewMode::Loupe || self.search_ranks().is_some() {
             return;
         }
-        let order = self.sort_order;
+        let order = self.sort_order();
+        if order.key == GridSort::Match {
+            return;
+        }
         self.apply_sort(SortOrder {
             descending: !order.descending,
             ..order
@@ -172,8 +196,18 @@ impl App {
     }
 
     pub(super) fn apply_sort(&mut self, order: SortOrder) {
-        self.sort_order = order;
-        order.save();
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(page) = &mut self.results {
+            page.order = order;
+        } else {
+            self.sort_order = order;
+            order.save();
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.sort_order = order;
+            order.save();
+        }
         self.recompute_visible();
         self.request_redraw();
     }
@@ -191,7 +225,7 @@ impl App {
     /// does not jump away from the cursor.
     pub(crate) fn resort_after_folder_store_change(&mut self) {
         if self.mode == ViewMode::Grid
-            && self.sort_order.key.reads_folder_store()
+            && self.sort_order().key.reads_folder_store()
             && self.sorted_revision != self.folder_store.sort_revision()
         {
             self.recompute_visible();

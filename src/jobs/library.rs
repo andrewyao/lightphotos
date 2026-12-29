@@ -6,6 +6,7 @@
 //! is too slow for the UI thread. It never reads a photo's contents.
 
 use std::collections::HashSet;
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError};
@@ -130,6 +131,60 @@ fn walk(
     }
 }
 
+/// Visit `root` and every folder below it, until `visit` breaks. `seen` holds
+/// the folders already visited, by canonical path, so a link back up ends.
+fn each_folder(
+    root: PathBuf,
+    seen: &mut HashSet<PathBuf>,
+    mut visit: impl FnMut(PathBuf) -> ControlFlow<()>,
+) {
+    let mut stack = vec![(root, 0usize)];
+    while let Some((dir, depth)) = stack.pop() {
+        let Ok(canonical) = std::fs::canonicalize(&dir) else {
+            continue;
+        };
+        if !seen.insert(canonical) {
+            continue;
+        }
+        if depth < MAX_DEPTH {
+            // Taken from the end, so of folders named by date the newest
+            // comes first.
+            stack.extend(list_subdirs(&dir).into_iter().map(|d| (d, depth + 1)));
+        }
+        if visit(dir).is_break() {
+            return;
+        }
+    }
+}
+
+/// The photos in and below some folders, by name alone: no file is opened.
+#[derive(Default)]
+pub struct Listing {
+    pub photos: Vec<PathBuf>,
+    /// The folders asked for that aren't there, as on an unplugged drive.
+    pub missing: Vec<PathBuf>,
+}
+
+/// List every photo in `roots` and below, each folder once, in path order.
+pub fn list_photos(roots: &[PathBuf]) -> Listing {
+    let mut listing = Listing::default();
+    let mut seen = HashSet::new();
+    for root in roots {
+        if !crate::shell::access::reachable(root) {
+            listing.missing.push(root.clone());
+            continue;
+        }
+        each_folder(root.clone(), &mut seen, |dir| {
+            listing
+                .photos
+                .extend_from_slice(Playlist::from_dir(&dir).entries());
+            ControlFlow::Continue(())
+        });
+    }
+    listing.photos.sort();
+    listing
+}
+
 impl Walker<'_> {
     fn stopped(&self) -> bool {
         self.cancel.load(Ordering::Relaxed)
@@ -140,25 +195,20 @@ impl Walker<'_> {
         if crate::apple_photos::root() == Some(root.as_path()) {
             return self.apple_photos();
         }
-        let mut stack = vec![(root, 0usize)];
-        while let Some((dir, depth)) = stack.pop() {
+        let mut seen = std::mem::take(&mut self.seen);
+        let mut result = Ok(());
+        each_folder(root, &mut seen, |dir| {
             if self.stopped() {
-                return Ok(());
+                return ControlFlow::Break(());
             }
-            let Ok(canonical) = std::fs::canonicalize(&dir) else {
-                continue;
-            };
-            if !self.seen.insert(canonical) {
-                continue;
+            result = self.folder(dir, false);
+            match result {
+                Ok(()) => ControlFlow::Continue(()),
+                Err(_) => ControlFlow::Break(()),
             }
-            if depth < MAX_DEPTH {
-                // Taken from the end, so of folders named by date the newest
-                // comes first.
-                stack.extend(list_subdirs(&dir).into_iter().map(|d| (d, depth + 1)));
-            }
-            self.folder(dir, false)?;
-        }
-        Ok(())
+        });
+        self.seen = seen;
+        result
     }
 
     /// Every month of the library. A month nobody opened has no files yet,

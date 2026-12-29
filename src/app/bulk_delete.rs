@@ -216,7 +216,7 @@ impl App {
         // Photos go to the Trash at once, so not while the visit is still
         // undecided either: the folder may turn out to be another's.
         if self.read_only() {
-            self.refuse_edit();
+            self.refuse_edit(false);
             return;
         }
         if self.bulk_delete.is_some() || self.export_running() {

@@ -346,8 +346,8 @@ impl App {
         self.zoom_rel
     }
 
-    pub(crate) fn take_grid_scroll_reset(&mut self) -> bool {
-        std::mem::take(&mut self.grid_scroll_reset)
+    pub(crate) fn take_grid_scroll(&mut self) -> Option<super::results::GridScroll> {
+        self.grid_scroll.take()
     }
 
     /// The filmstrip's on-screen cell range `[start, end)`.

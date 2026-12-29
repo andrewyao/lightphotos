@@ -319,7 +319,7 @@ pub(crate) fn sort_by_name(entries: &mut [PathBuf]) {
     entries.sort_by_cached_key(|p| name_key(p.file_name()));
 }
 
-fn name_key(name: Option<&OsStr>) -> Option<String> {
+pub(crate) fn name_key(name: Option<&OsStr>) -> Option<String> {
     name.map(|s| s.to_string_lossy().to_lowercase())
 }
 
@@ -432,11 +432,13 @@ pub fn flatten_visible_tree(
     out
 }
 
-/// The set of images in a folder plus the index of the current one.
+/// The images on show plus the index of the current one: a folder's, or a
+/// search's, which come from many folders.
 pub struct Playlist {
     entries: Vec<PathBuf>,
     index: usize,
-    dir: PathBuf,
+    /// `None` when the images come from many folders.
+    dir: Option<PathBuf>,
     /// The entries that are symlinks, noted from the listing, so a check
     /// for links that lead out of the folder looks only at these.
     // The browser lists file handles, never links, so nothing reads it there.
@@ -463,8 +465,19 @@ impl Playlist {
         Self {
             entries,
             index: 0,
-            dir: dir.to_path_buf(),
+            dir: Some(dir.to_path_buf()),
             links,
+        }
+    }
+
+    /// `photos`, from any folders, in the order given.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn of_photos(photos: Vec<PathBuf>) -> Self {
+        Self {
+            entries: photos,
+            index: 0,
+            dir: None,
+            links: HashSet::new(),
         }
     }
 
@@ -476,7 +489,7 @@ impl Playlist {
         Self {
             entries,
             index: 0,
-            dir,
+            dir: Some(dir),
             links: HashSet::new(),
         }
     }
@@ -515,7 +528,7 @@ impl Playlist {
         Self {
             entries,
             index,
-            dir: dir.to_path_buf(),
+            dir: Some(dir.to_path_buf()),
             links,
         }
     }
@@ -525,9 +538,10 @@ impl Playlist {
         self.index
     }
 
-    /// The folder these images live in. The folder store sidecar sits here.
-    pub fn dir(&self) -> &Path {
-        &self.dir
+    /// The folder these images live in, where their sidecars sit. `None`
+    /// when they come from many folders.
+    pub fn dir(&self) -> Option<&Path> {
+        self.dir.as_deref()
     }
 
     /// All images, unfiltered.
@@ -539,10 +553,13 @@ impl Playlist {
         self.entries.get(index).map(|p| p.as_path())
     }
 
-    /// The index of the entry named `name`. A binary search on
+    /// The index of the folder's entry named `name`. A binary search on
     /// [`sort_by_name`]'s key finds the run of case-insensitive twins, and a
-    /// scan of that run finds the exact name.
+    /// scan of that run finds the exact name. `None` when the images come
+    /// from many folders, where a name says nothing: see
+    /// [`index_of_photo`](Self::index_of_photo).
     pub fn index_of(&self, name: &OsStr) -> Option<usize> {
+        self.dir.as_ref()?;
         let key = name_key(Some(name));
         let key = key.as_deref();
         let start = self
@@ -553,6 +570,15 @@ impl Playlist {
             .take_while(|p| cmp_name_key(p.file_name(), key).is_eq())
             .position(|p| p.file_name() == Some(name))
             .map(|i| start + i)
+    }
+
+    /// The index of the entry at `photo`.
+    pub fn index_of_photo(&self, photo: &Path) -> Option<usize> {
+        if self.dir.is_none() {
+            return self.entries.iter().position(|p| p == photo);
+        }
+        let i = self.index_of(photo.file_name()?)?;
+        (self.entry(i) == Some(photo)).then_some(i)
     }
 
     /// Drop entries where `remove` is true, such as trashed files, and return
@@ -694,7 +720,7 @@ mod tests {
         Playlist {
             entries,
             index: 0,
-            dir: PathBuf::from("/f"),
+            dir: Some(PathBuf::from("/f")),
             links: HashSet::new(),
         }
     }

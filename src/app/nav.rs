@@ -101,7 +101,7 @@ impl App {
     /// photo under the cursor doesn't jump; the Grid sorts again when it
     /// shows.
     pub(super) fn refilter_after_folder_store_change(&mut self) {
-        let keep = self.mode == ViewMode::Loupe && self.sort_order.key.reads_folder_store();
+        let keep = self.mode == ViewMode::Loupe && self.sort_order().key.reads_folder_store();
         self.recompute_cells(if keep { Reorder::Keep } else { Reorder::Sort });
     }
 
@@ -115,7 +115,7 @@ impl App {
         let anchor_pl = self.anchor.and_then(|p| self.visible.get(p).copied());
         let sel_pl = self.selected_index();
 
-        if self.sort_order.key.reads_files() {
+        if self.sort_order().key.reads_files() {
             self.request_sort_meta();
         }
         let Some(pl) = &self.playlist else {
@@ -208,11 +208,12 @@ impl App {
         let path = |i: usize| entries.get(i);
         let meta = |i: usize| path(i).and_then(|p| self.sort_meta.get(p));
         let times = &self.capture_times;
-        let descending = self.sort_order.descending;
+        let order = self.sort_order();
+        let descending = order.descending;
         let cells = &mut visible;
         let in_name_order =
-            self.sort_order == SortOrder::default() && stack_heads.is_empty() && ranks.is_none();
-        match (reorder, self.sort_order.key) {
+            order.in_entry_order(self.on_results()) && stack_heads.is_empty() && ranks.is_none();
+        match (reorder, order.key) {
             (Reorder::Sort, _) if in_name_order => {}
             (Reorder::Keep, _) => {
                 let rank: HashMap<usize, usize> = self
@@ -248,7 +249,14 @@ impl App {
                 };
                 navigation::sort_cells(cells, head, key, false);
             }
-            (Reorder::Sort, GridSort::Name) => {
+            (Reorder::Sort, GridSort::Name) if self.on_results() => navigation::sort_cells(
+                cells,
+                head,
+                |i| navigation::name_key(path(i)?.file_name()),
+                descending,
+            ),
+            // A folder's entries are in name order, and a search's best first.
+            (Reorder::Sort, GridSort::Name | GridSort::Match) => {
                 navigation::sort_cells(cells, head, Some, descending)
             }
             (Reorder::Sort, GridSort::Time) => navigation::sort_cells(
@@ -329,10 +337,7 @@ impl App {
     fn want_cell(&self) -> Option<usize> {
         let want = self.want.as_deref()?;
         let pl = self.playlist.as_ref()?;
-        let idx = pl.index_of(want.file_name()?)?;
-        (pl.entry(idx) == Some(want))
-            .then(|| self.place_of(idx).cell())
-            .flatten()
+        self.place_of(pl.index_of_photo(want)?).cell()
     }
 
     /// Playlist index of the current selection. `None` when nothing is selected.
@@ -1439,7 +1444,7 @@ impl App {
     /// person didn't see focused.
     pub(super) fn develop_adjust(&mut self, dir: isize) {
         if self.read_only() {
-            self.refuse_edit();
+            self.refuse_edit(false);
             return;
         }
         self.set_develop_tab(DevelopTab::Sliders);

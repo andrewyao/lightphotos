@@ -119,7 +119,7 @@ impl App {
     /// `dir`'s listing changed under the app. Lists it again if it is open.
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn apple_photos_month_changed(&mut self, dir: &Path) {
-        if self.playlist.as_ref().is_some_and(|pl| pl.dir() == dir) {
+        if self.open_dir() == Some(dir) {
             self.apple_photos.reload = Some(dir.to_path_buf());
         }
     }
@@ -173,7 +173,7 @@ impl App {
             Err(TryRecvError::Disconnected) => false,
         });
         for (dir, synced) in landed {
-            if self.playlist.as_ref().is_none_or(|pl| pl.dir() != dir) {
+            if self.open_dir() != Some(dir.as_path()) {
                 continue;
             }
             match synced {
@@ -219,7 +219,7 @@ impl App {
         let Some(dir) = self.apple_photos.reload.take() else {
             return;
         };
-        if self.playlist.as_ref().is_none_or(|pl| pl.dir() != dir) {
+        if self.open_dir() != Some(dir.as_path()) {
             return;
         }
         let kept = self.selected_path();

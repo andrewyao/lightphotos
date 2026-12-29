@@ -89,11 +89,18 @@ fn photo_menu(ui: &mut egui::Ui, app: &App, cell: Option<usize>, out: &mut Frame
         }
         top = true;
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    if app.on_results() {
+        if ui.button(t.go_to_folder).clicked() {
+            out.actions.push(UiAction::GoToFolder);
+        }
+        top = true;
+    }
     if top {
         ui.separator();
     }
 
-    super::editable(ui, app, |ui| {
+    super::markable(ui, app, |ui| {
         let (lo, hi) = app.selection_rating_span();
         ui.menu_button(m.rate, |ui| {
             for stars in 0..=5u8 {
@@ -132,6 +139,8 @@ fn photo_menu(ui: &mut egui::Ui, app: &App, cell: Option<usize>, out: &mut Frame
                 }
             }
         });
+    });
+    super::editable(ui, app, |ui| {
         ui.menu_button(m.group_selected, |ui| {
             if ui
                 .add_enabled(app.group_available(), egui::Button::new(t.group_into_stack))

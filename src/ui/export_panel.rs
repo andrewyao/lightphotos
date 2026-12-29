@@ -436,7 +436,11 @@ fn folder_rows(
     {
         let t = t();
         let subfolder = *choice == FolderChoice::ExportsSubfolder;
-        if ui.radio(subfolder, t.export_exports_subfolder).clicked() && !subfolder {
+        // A search's photos have no one folder to put it in.
+        if !app.on_results()
+            && ui.radio(subfolder, t.export_exports_subfolder).clicked()
+            && !subfolder
+        {
             *next = Some(ExportSettings {
                 target: ExportTarget::default(),
                 ..settings.clone()

@@ -641,13 +641,14 @@ impl App {
     fn compare_set(&self) -> Option<(Vec<PathBuf>, Option<PathBuf>)> {
         let pl = self.playlist.as_ref()?;
         if let Some(set) = self.shown_adhoc() {
-            let present = |p: &&PathBuf| p.file_name().and_then(|n| pl.index_of(n)).is_some();
+            let present = |p: &&PathBuf| pl.index_of_photo(p).is_some();
             return Some((set.paths.iter().filter(present).cloned().collect(), None));
         }
         let (members, rep) = self.shown_group()?;
+        let dir = pl.dir()?;
         Some((
-            members.iter().map(|m| pl.dir().join(m)).collect(),
-            rep.map(|r| pl.dir().join(r)),
+            members.iter().map(|m| dir.join(m)).collect(),
+            rep.map(|r| dir.join(r)),
         ))
     }
 
@@ -737,7 +738,7 @@ impl App {
             return None;
         }
         let rep = self.shown_group()?.1?;
-        Some(self.playlist.as_ref()?.dir().join(rep))
+        Some(self.open_dir()?.join(rep))
     }
 
     /// The members the pane shows, in its order: the representative, then
@@ -1424,7 +1425,7 @@ mod tests {
 
     /// The shown group's members in its own order.
     fn member_order(app: &App) -> Vec<PathBuf> {
-        let dir = app.playlist.as_ref().unwrap().dir();
+        let dir = app.open_dir().unwrap();
         app.shown_group()
             .unwrap()
             .0

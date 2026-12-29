@@ -464,7 +464,7 @@ impl App {
             self.ask_for_search_model();
         }
         if let Ok(pace) = pace {
-            let open = self.playlist.as_ref().map(|pl| pl.dir().to_path_buf());
+            let open = self.open_dir().map(Path::to_path_buf);
             while self.auto_index.may_submit(pace, now) && self.index_worker_free() {
                 let Some(photo) = self.auto_index.backlog.take(open.as_deref()) else {
                     break;
@@ -538,7 +538,7 @@ impl App {
     }
 
     fn follow_open_folder(&mut self, model: bool) {
-        let open = self.playlist.as_ref().map(Playlist::dir);
+        let open = self.open_dir();
         if open == self.auto_index.folder.as_deref() {
             return;
         }

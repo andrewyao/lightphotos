@@ -240,6 +240,19 @@ impl Locks {
         }
     }
 
+    /// Hold `key`'s lock for a write about to be queued into a folder that
+    /// isn't open: one try, no wait. [`Locks::settle`] lets it go once the
+    /// folder's writes have landed. Only while no folder is open.
+    pub(super) fn hold_for_write(&mut self, key: &FolderKey) -> Result<(), HeldBy> {
+        let tried = self.try_once(key);
+        self.leave();
+        match tried {
+            Ok(Visit::ReadOnly(by)) => Err(by),
+            Ok(_) => Ok(()),
+            Err(holder) => Err(held_by(holder)),
+        }
+    }
+
     /// Let go of the locks the writer thread took. Only with no write in
     /// flight, so none is mid-write when its lock goes. Dropped outside the
     /// mutex, since dropping one clears its holder line.

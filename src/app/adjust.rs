@@ -870,12 +870,12 @@ impl App {
     /// that takes edits.
     pub(crate) fn undo_available(&self) -> bool {
         (self.tool == LoupeTool::TouchUp && self.can_undo_touchup())
-            || (self.input_blocker().is_none() && !self.read_only() && self.history.can_undo())
+            || (self.input_blocker().is_none() && self.can_mark() && self.history.can_undo())
     }
 
     /// Whether Redo would act now.
     pub(crate) fn redo_available(&self) -> bool {
-        self.input_blocker().is_none() && !self.read_only() && self.history.can_redo()
+        self.input_blocker().is_none() && self.can_mark() && self.history.can_redo()
     }
 
     /// Steps the shown image's spots or fills back to before the last

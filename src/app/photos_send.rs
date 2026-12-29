@@ -56,9 +56,7 @@ struct Batch {
 impl App {
     /// Whether the open folder is Apple Photos, so its photos can go back.
     pub(crate) fn send_to_photos_offered(&self) -> bool {
-        self.playlist
-            .as_ref()
-            .is_some_and(|pl| photos::in_mirror(pl.dir()))
+        self.open_dir().is_some_and(photos::in_mirror)
     }
 
     pub(crate) fn sending_to_photos(&self) -> bool {

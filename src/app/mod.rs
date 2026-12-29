@@ -416,13 +416,12 @@ pub(crate) struct ThumbTexture {
     pub sig: u64,
 }
 
-/// A finished background sidecar load: its directory, the navigation token it
-/// was requested under, its place in the sidecar write order, and the records.
+/// A finished background sidecar load: the navigation token it was requested
+/// under, its place in the sidecar write order, and the records.
 pub(crate) type FolderStoreLoadResult = (
-    PathBuf,
     u64,
     crate::persist::folder_store::LoadMark,
-    crate::persist::folder_store::SidecarLoad,
+    folder_store::Loaded,
 );
 
 /// A folder's signal cache as loaded off the UI thread, with what it knows
@@ -602,7 +601,14 @@ pub(crate) struct App {
     /// Cell range `[start, end)` visible in the grid last frame. Only these
     /// load thumbnails, so huge folders stay cheap.
     grid_range: (usize, usize),
-    grid_scroll_reset: bool,
+    /// Where the Grid scrolls on its next frame, if anywhere.
+    grid_scroll: Option<results::GridScroll>,
+    /// A catalog search's page, while its photos are on show.
+    #[cfg(not(target_arch = "wasm32"))]
+    results: Option<results::ResultsPage>,
+    /// The place to put back when the folder just returned to has loaded.
+    #[cfg(not(target_arch = "wasm32"))]
+    returning: Option<results::Return>,
     /// Where the Grid or the filmstrip drew each cell last frame.
     cell_rects: Vec<(usize, egui::Rect)>,
     /// Where each of those cells drew its stack badge.
@@ -871,15 +877,16 @@ mod menu;
 mod nav;
 mod optics;
 mod presets;
+mod results;
 mod score;
 mod search;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use auto_index::Input;
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) use search::SearchQuestion;
 pub(crate) use search::OFFERED as SEARCH_OFFERED;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use search::{models_dir, override_models_dir};
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use search::{SearchQuestion, SearchScope};
 mod session;
 mod sort;
 mod state;
@@ -892,6 +899,7 @@ pub(crate) use coverage::{Failure, MaskStatus};
 pub(crate) use fill::{GenerativeView, JobView};
 pub(crate) use masks::{BrushSettings, MaskKind, BRUSH_MAX_RADIUS};
 pub(crate) use presets::FolderState;
+pub(crate) use results::GridScroll;
 pub(crate) use sort::{GridSort, SortOrder};
 pub(crate) use state::{PhotoList, State};
 #[cfg(test)]
@@ -1076,7 +1084,11 @@ impl App {
             grid_range: (0, 0),
             cell_rects: Vec::new(),
             badge_rects: Vec::new(),
-            grid_scroll_reset: true,
+            grid_scroll: Some(results::GridScroll::TOP),
+            #[cfg(not(target_arch = "wasm32"))]
+            results: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            returning: None,
             strip_range: (0, 0),
             thumb_tex: HashMap::new(),
             thumb_aspect: HashMap::new(),
@@ -1401,15 +1413,30 @@ impl App {
         }
     }
 
-    /// Start loading `playlist`'s saved ratings, edits, and rotations in the
+    /// Start loading a folder's saved ratings, edits, and rotations in the
     /// background. `poll_folder_store_load` copies them in when they land, so first
     /// paint never waits on the sidecars.
     fn seed_mirrors(&mut self, playlist: &Playlist) {
-        // The folder store moves to this playlist's folder below, and the
-        // frame loop's debounce may still hold the last folder's marks.
+        self.leave_folder_for(playlist);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.results = None;
+            self.returning = None;
+        }
+        if let Some(dir) = playlist.dir() {
+            self.request_folder_store_load(dir, !playlist.entries().is_empty());
+        }
+    }
+
+    /// Settle and forget what belongs to the photos on show, on the way to
+    /// `playlist`.
+    fn leave_folder_for(&mut self, playlist: &Playlist) {
+        // The folder store moves on next, and the frame loop's debounce may
+        // still hold the last folder's marks.
         self.sync_marks();
         self.finish_folder_jobs();
-        if self.playlist.as_ref().map(Playlist::dir) != Some(playlist.dir()) {
+        let same = playlist.dir().is_some() && self.open_dir() == playlist.dir();
+        if !same {
             self.forget_folder_decodes();
             self.expanded_stacks.clear();
             self.thumb_aspect.clear();
@@ -1419,7 +1446,6 @@ impl App {
             self.sort_meta.clear();
         }
         self.adopt_signal_cache(playlist);
-        self.request_folder_store_load(playlist.dir(), !playlist.entries().is_empty());
     }
 
     /// Drops every Loupe decode, cached, queued or running, and has the
@@ -1534,11 +1560,16 @@ impl App {
         self.set_anchor(&dir, true);
         self.folder_sel = Some(dir);
         self.update_window_title();
+        self.start_grid(results::GridScroll::TOP);
+    }
+
+    /// Draw a new playlist's Grid from `scroll`.
+    fn start_grid(&mut self, scroll: results::GridScroll) {
         // `redraw` syncs textures against `grid_range` before layout updates
         // it. A range left from the old folder's scroll depth would drop the
         // textures actually on screen for a frame, so start at the top.
         self.grid_range = (0, 0);
-        self.grid_scroll_reset = true;
+        self.grid_scroll = Some(scroll);
         self.request_working_thumbs();
         self.request_redraw();
     }
@@ -1767,9 +1798,10 @@ impl App {
         // anything that still gets through, and says why once.
         let mut refused = false;
         for action in actions {
-            if action.edits_folder() && self.read_only() {
+            let marks = action.only_marks();
+            if action.edits_folder() && !self.takes(marks) {
                 if !std::mem::replace(&mut refused, true) {
-                    self.refuse_edit();
+                    self.refuse_edit(marks);
                 }
                 continue;
             }
@@ -1884,7 +1916,11 @@ impl App {
                 #[cfg(not(target_arch = "wasm32"))]
                 ui::UiAction::IndexSelection => self.index_selection(),
                 #[cfg(not(target_arch = "wasm32"))]
-                ui::UiAction::Search(text) => self.run_search(&text),
+                ui::UiAction::Search(text) => self.search_from_field(&text),
+                #[cfg(not(target_arch = "wasm32"))]
+                ui::UiAction::SetSearchScope(scope) => self.set_search_scope(scope),
+                #[cfg(not(target_arch = "wasm32"))]
+                ui::UiAction::GoToFolder => self.go_to_folder(),
                 #[cfg(not(target_arch = "wasm32"))]
                 ui::UiAction::IndexUnindexed => self.index_unindexed(),
                 #[cfg(not(target_arch = "wasm32"))]

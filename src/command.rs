@@ -1162,6 +1162,14 @@ impl Command {
         }
     }
 
+    /// Whether a command that writes photos changes only stars, flags or
+    /// labels, or steps the history, which on a search's page holds only
+    /// those.
+    pub fn only_marks(&self) -> bool {
+        use Command::*;
+        matches!(self, Rate(_) | Flag(_) | Label(_) | Undo | Redo)
+    }
+
     /// The photos a command acts on, for the commands that take `photos`.
     pub fn photos(&self) -> Option<&Photos> {
         use Command::*;

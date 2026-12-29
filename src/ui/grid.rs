@@ -2,7 +2,7 @@ use super::*;
 use std::path::Path;
 
 use crate::app::GRID_CELL_PT;
-use crate::app::{App, Region};
+use crate::app::{App, GridScroll, Region};
 
 /// The left sidebar: the folder tree, one root per added folder.
 pub(super) fn draw_left_panel(ui: &mut egui::Ui, app: &App, out: &mut FrameOutput) {
@@ -130,7 +130,10 @@ pub(super) fn draw_grid(ui: &mut egui::Ui, app: &mut App, out: &mut FrameOutput)
 
         let len = app.visible_len();
         if len == 0
-            && (app.filter().is_some() || app.eyes_filter_on() || app.search_ranks().is_some())
+            && (app.filter().is_some()
+                || app.eyes_filter_on()
+                || app.search_ranks().is_some()
+                || app.on_results())
         {
             no_matches(ui, app, out);
             return;
@@ -138,20 +141,16 @@ pub(super) fn draw_grid(ui: &mut egui::Ui, app: &mut App, out: &mut FrameOutput)
         let rows = len.div_ceil(cols);
         // Build only the rows in view. Loading every thumbnail of a large
         // folder runs out of memory.
-        let reset_scroll = app.take_grid_scroll_reset();
+        let scroll_to = app.take_grid_scroll();
         let mut grid_scroll = egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .id_salt("grid_scroll");
         // Last frame's scroll offset and viewport height, for keeping a newly
         // selected photo in view.
-        let viewport_id = egui::Id::new("grid_viewport");
-        let (mut offset, view_h) = ui
-            .ctx()
-            .data(|d| d.get_temp::<(f32, f32)>(viewport_id))
-            .unwrap_or((0.0, 0.0));
-        if reset_scroll {
-            offset = 0.0;
-            grid_scroll = grid_scroll.scroll_offset(egui::vec2(0.0, 0.0));
+        let (mut offset, view_h) = viewport(ui.ctx());
+        if let Some(GridScroll::To(y)) = scroll_to {
+            offset = y;
+            grid_scroll = grid_scroll.scroll_offset(egui::vec2(0.0, y));
         }
         // Scroll only when the selection changes, and only as far as brings
         // its row into view, so it doesn't fight manual scrolling.
@@ -159,7 +158,7 @@ pub(super) fn draw_grid(ui: &mut egui::Ui, app: &mut App, out: &mut FrameOutput)
             let last_sel_id = egui::Id::new("grid_last_sel");
             let prev_sel = ui.ctx().data(|d| d.get_temp::<usize>(last_sel_id));
             ui.ctx().data_mut(|d| d.insert_temp(last_sel_id, sel));
-            if prev_sel != Some(sel) {
+            if prev_sel != Some(sel) || scroll_to == Some(GridScroll::ToCursor) {
                 let row_h = cell + ui.spacing().item_spacing.y;
                 let top = (sel / cols) as f32 * row_h;
                 let bottom = top + cell;
@@ -192,12 +191,27 @@ pub(super) fn draw_grid(ui: &mut egui::Ui, app: &mut App, out: &mut FrameOutput)
         });
         ui.ctx().data_mut(|d| {
             d.insert_temp(
-                viewport_id,
+                viewport_id(),
                 (output.state.offset.y, output.inner_rect.height()),
             )
         });
     });
     tour::anchor(ui.ctx(), tour::TourStep::Content, panel.response.rect);
+}
+
+fn viewport_id() -> egui::Id {
+    egui::Id::new("grid_viewport")
+}
+
+/// The Grid's scroll offset and viewport height last frame.
+fn viewport(ctx: &egui::Context) -> (f32, f32) {
+    ctx.data(|d| d.get_temp(viewport_id())).unwrap_or_default()
+}
+
+/// How far down the Grid was scrolled last frame.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn grid_offset(ctx: &egui::Context) -> f32 {
+    viewport(ctx).0
 }
 
 /// Stands in for a grid the filters emptied, so it doesn't read as a folder
@@ -206,10 +220,20 @@ fn no_matches(ui: &mut egui::Ui, app: &App, out: &mut FrameOutput) {
     let t = crate::i18n::t();
     ui.vertical_centered(|ui| {
         ui.add_space(ui.available_height() * 0.35);
+        // A search's page with photos in it is empty only for its filters.
+        let filtered = app.on_results() && app.total_photos() > 0;
         // A search can't match a photo it has not looked at, so with some of
         // those the filter is not what to blame.
-        let unindexed = app.search_unindexed().len();
+        let unindexed = match app.on_results() {
+            true => 0,
+            false => app.search_unindexed().len(),
+        };
+        let show_all = match app.on_results() && !filtered {
+            true => t.clear_search,
+            false => t.show_all_photos,
+        };
         let why = match unindexed {
+            0 if app.on_results() && !filtered => t.no_search_matches.to_string(),
             0 => t.no_filter_matches.to_string(),
             n => (t.n_not_indexed)(n),
         };
@@ -227,9 +251,9 @@ fn no_matches(ui: &mut egui::Ui, app: &App, out: &mut FrameOutput) {
             super::search::get_model(ui, app, out);
             ui.add_space(8.0);
         }
-        if ui.button(t.show_all_photos).clicked() {
+        if ui.button(show_all).clicked() {
             #[cfg(not(target_arch = "wasm32"))]
-            if app.search_text().is_some() {
+            if app.search_text().is_some() && !filtered {
                 out.actions.push(UiAction::Search(String::new()));
             }
             out.actions.push(UiAction::SetFilter(None));
@@ -334,7 +358,7 @@ fn missing_tip(folder: &str) -> String {
 /// right-click menu to remove it, and a root that isn't there right now is
 /// greyed out and doesn't open.
 fn folder_node(ui: &mut egui::Ui, app: &App, path: &Path, depth: usize, out: &mut FrameOutput) {
-    let selected = app.folder_sel().as_deref() == Some(path);
+    let selected = !app.on_results() && app.folder_sel().as_deref() == Some(path);
     let row = ui.horizontal(|ui| {
         ui.add_space(depth as f32 * disclosure_w(ui.style()));
         let name = path
@@ -823,6 +847,11 @@ fn grid_cell(
         &GRID_CELL_STYLE,
         &mut out.actions,
     );
+    // A search's photos come from many folders, and names repeat.
+    let response = match app.cell_path(pos).filter(|_| app.on_results()) {
+        Some(path) => response.on_hover_text(path.display().to_string()),
+        None => response,
+    };
     if response.clicked() {
         out.actions.push(click_action(ui, pos));
         out.actions.push(UiAction::Focus(Region::Grid));

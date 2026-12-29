@@ -214,6 +214,16 @@ fn draw_info_page(ui: &mut egui::Ui, app: &App) {
     if meta.is_none() && crate::apple_photos::is_stub(&path) {
         form.section(ui, "", |ui| form::hint(ui, t().info_in_icloud));
     }
+    if app.on_results() {
+        if let Some(dir) = path.parent() {
+            form.section(ui, "", |ui| {
+                form.row(ui, t().info_folder, |ui| {
+                    let dir = dir.display().to_string();
+                    ui.add(egui::Label::new(dir).selectable(true).wrap());
+                });
+            });
+        }
+    }
     for group in &info_groups(&path, meta, app.stored_location(&path)) {
         form.section(ui, group.title, |ui| {
             for (label, value) in &group.rows {

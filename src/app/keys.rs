@@ -92,9 +92,11 @@ impl App {
         // A read-only folder takes no edit from the keyboard or the menu
         // keys, and says why. Ahead of the tools'
         // own keys, so Delete can't remove a selected mask either.
-        if self.read_only() && key_edits_folder(code, cmd, shift, alt, self.mode == ViewMode::Loupe)
+        let marks = key_marks(code, cmd, alt);
+        if key_edits_folder(code, cmd, shift, alt, self.mode == ViewMode::Loupe)
+            && !self.takes(marks)
         {
-            self.refuse_edit();
+            self.refuse_edit(marks);
             return;
         }
 
@@ -426,6 +428,8 @@ impl App {
                     self.on_focus_changed();
                 } else if self.focus == Region::Detail {
                     self.enter_grid();
+                } else if self.on_results() {
+                    self.clear_search();
                 } else if self.focus == Region::Grid
                     && self.focus_level == FocusLevel::Selected
                     && self.region_available(Region::Folders)
@@ -536,6 +540,16 @@ fn key_edits_folder(code: KeyCode, cmd: bool, shift: bool, alt: bool, loupe: boo
         // Deletes the selected mask or touch-up spot.
         KeyCode::Backspace => !cmd,
         _ => false,
+    }
+}
+
+/// Whether `key_edits_folder`'s key changes only stars, flags or labels, or
+/// undoes a step, which on a search's page is always one of those.
+fn key_marks(code: KeyCode, cmd: bool, alt: bool) -> bool {
+    match code {
+        KeyCode::KeyP | KeyCode::KeyX | KeyCode::KeyU | KeyCode::Backquote => !cmd && !alt,
+        KeyCode::KeyZ => cmd && !alt,
+        _ => !cmd && !alt && digit_of(code).is_some(),
     }
 }
 
