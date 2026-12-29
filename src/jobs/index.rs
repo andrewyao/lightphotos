@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-//! Indexing for search off the UI thread: one low-priority worker turns each
-//! photo into its labels, on macOS, and its SigLIP2 vector, once the model is
-//! here. The model loads on the first photo that wants a vector and stays
-//! loaded while the pool lives, so the App drops the pool when a run ends to
-//! give the memory back.
+//! Indexing for search off the UI thread: two low-priority workers turn
+//! each photo into its labels, on macOS, and its SigLIP2 vector, once the
+//! model is here, and save both. The model loads on the first photo that
+//! wants a vector and stays loaded while the pool lives, so the App drops the
+//! pool when a run ends to give the memory back.
 //!
-//! One worker, not a quarter of the cores: the model runs on the GPU and
-//! keeps it busy on its own.
+//! The workers read and label photos side by side and take turns with the
+//! one model: it runs on the GPU and keeps it busy on its own, and a second
+//! copy would only take memory.
 
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, PoisonError};
 
 use crate::decode::image_decode::DecodedImage;
 use crate::search::keyword::Label;
@@ -27,6 +28,10 @@ pub const LABELS_OFFERED: bool = cfg!(target_os = "macos");
 /// short side near it. A wide photo is decoded again, larger, for the model.
 const DECODE_PX: u32 = 512;
 
+/// With two the model always has a photo waiting. A third gained 2% on an M4
+/// Pro.
+const MAX_WORKERS: usize = 2;
+
 /// What to work out for a photo.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Wants {
@@ -40,6 +45,9 @@ pub struct IndexRequest {
     /// it was indexed is stored as stale.
     pub key: i64,
     pub wants: Wants,
+    /// Where to save the result, and under what.
+    pub catalog_dir: PathBuf,
+    pub configs: Configs,
 }
 
 /// What came of a request: each part it asked for, and nothing for the rest.
@@ -66,7 +74,6 @@ impl Indexed {
 
 pub struct IndexOutcome {
     pub path: PathBuf,
-    pub key: i64,
     pub result: Indexed,
 }
 
@@ -89,46 +96,111 @@ impl std::fmt::Display for IndexError {
     }
 }
 
+/// What the workers share.
+struct Indexer {
+    model_dir: PathBuf,
+    encoder: Mutex<Option<ImageEncoder>>,
+    /// The index saved to last, and its catalog.
+    store: Mutex<Option<(PathBuf, SearchStore)>>,
+}
+
+impl Indexer {
+    fn index(&self, req: &IndexRequest) -> Indexed {
+        let result = match read_photo(&req.path) {
+            Ok(photo) => Indexed {
+                labels: req.wants.labels.then(|| label_photo(&photo.view())),
+                vector: req.wants.vector.then(|| self.embed(&req.path, &photo)),
+            },
+            Err(e) => Indexed::failed(req.wants, &e),
+        };
+        if let Err(e) = self.save(req, &result) {
+            eprintln!("[search] {}: {e}", req.path.display());
+        }
+        result
+    }
+
+    fn embed(&self, path: &Path, photo: &Photo) -> Result<Vec<f32>, IndexError> {
+        let wide = read_wide(path, photo);
+        let mut slot = self.encoder.lock().unwrap_or_else(PoisonError::into_inner);
+        let encoder = match &mut *slot {
+            Some(encoder) => encoder,
+            None => slot.insert(ImageEncoder::load(&self.model_dir).map_err(model)?),
+        };
+        embed_photo(encoder, &wide.as_ref().unwrap_or(photo).view())
+    }
+
+    /// Save to the catalog the photo was queued for, whichever is open now.
+    fn save(&self, req: &IndexRequest, result: &Indexed) -> Result<(), StoreError> {
+        let mut slot = self.store.lock().unwrap_or_else(PoisonError::into_inner);
+        let open = slot.take().filter(|(dir, _)| *dir == req.catalog_dir);
+        let (_, store) = slot.insert(match open {
+            Some(open) => open,
+            None => (
+                req.catalog_dir.clone(),
+                SearchStore::open(&req.catalog_dir)?,
+            ),
+        });
+        if let (Some(result), Some(config)) = (&result.labels, req.configs.labels) {
+            match result {
+                Ok(labels) => store.put_labels(&req.path, req.key, config, labels),
+                Err(e) => put_failure(store, req, config, e),
+            }?;
+        }
+        if let (Some(result), Some(config)) = (&result.vector, req.configs.vector) {
+            match result {
+                Ok(vec) => store.put_vector(&req.path, req.key, config, vec),
+                Err(e) => put_failure(store, req, config, e),
+            }?;
+        }
+        Ok(())
+    }
+}
+
+/// Note a photo that can't be read, unless its file changed or went away
+/// while it was: that says nothing of the file as it is now.
+fn put_failure(
+    store: &mut SearchStore,
+    req: &IndexRequest,
+    config: ConfigId,
+    e: &IndexError,
+) -> Result<(), StoreError> {
+    if matches!(e, IndexError::Photo(_)) && photo_key(&req.path) == Some(req.key) {
+        return store.put_failure(&req.path, req.key, config);
+    }
+    Ok(())
+}
+
 pub struct IndexPool {
     pool: WorkerPool<IndexRequest, Indexed>,
     outstanding: usize,
 }
 
 impl IndexPool {
-    /// `None` when the worker could not start.
+    /// `None` when no worker could start.
     pub fn new(model_dir: PathBuf) -> Option<Self> {
-        let encoder: Mutex<Option<ImageEncoder>> = Mutex::new(None);
-        let run = move |req: &IndexRequest| -> Result<Indexed, String> {
-            let photo = match read_photo(&req.path) {
-                Ok(photo) => photo,
-                Err(e) => return Ok(Indexed::failed(req.wants, &e)),
-            };
-            Ok(Indexed {
-                labels: req.wants.labels.then(|| label_photo(&photo.view())),
-                vector: req.wants.vector.then(|| {
-                    let mut slot = encoder
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    let encoder = match &mut *slot {
-                        Some(encoder) => encoder,
-                        None => slot.insert(ImageEncoder::load(&model_dir).map_err(model)?),
-                    };
-                    let wide = read_wide(&req.path, &photo);
-                    embed_photo(encoder, &wide.as_ref().unwrap_or(&photo).view())
-                }),
-            })
+        let cores = std::thread::available_parallelism().map_or(1, usize::from);
+        let workers = (cores / 4).clamp(1, MAX_WORKERS);
+        let indexer = Indexer {
+            model_dir,
+            encoder: Mutex::new(None),
+            store: Mutex::new(None),
         };
-        let pool = WorkerPool::spawn("index", 1, crate::jobs::score::lower_priority, run, |_| {
-            "indexing panicked".into()
-        });
+        let run = move |req: &IndexRequest| Ok(indexer.index(req));
+        let pool = WorkerPool::spawn(
+            "index",
+            workers,
+            crate::jobs::score::lower_priority,
+            run,
+            |_| "indexing panicked".into(),
+        );
         (pool.workers() > 0).then_some(Self {
             pool,
             outstanding: 0,
         })
     }
 
-    /// How many more photos the worker takes: one to work on, and one so it
-    /// isn't idle until the next poll.
+    /// How many more photos the workers take: one each to work on, and one so
+    /// none is idle until the next poll.
     pub fn capacity(&self) -> usize {
         (self.pool.workers() * 2).saturating_sub(self.outstanding)
     }
@@ -150,7 +222,6 @@ impl IndexPool {
             .into_iter()
             .map(|(req, result)| IndexOutcome {
                 path: req.path,
-                key: req.key,
                 result: result
                     .unwrap_or_else(|e| Indexed::failed(req.wants, &IndexError::Model(e))),
             })
@@ -357,5 +428,83 @@ mod tests {
         std::fs::remove_file(&photo).unwrap();
         assert!(before.is_some());
         assert_ne!(before, after);
+    }
+
+    fn request(path: &Path, catalog: &Path, configs: Configs) -> IndexRequest {
+        IndexRequest {
+            path: path.into(),
+            key: photo_key(path).unwrap(),
+            wants: Wants {
+                labels: false,
+                vector: true,
+            },
+            catalog_dir: catalog.into(),
+            configs,
+        }
+    }
+
+    #[test]
+    fn a_result_goes_to_the_catalog_its_photo_was_queued_for() {
+        use crate::app::test_support::temp_folder;
+        let photo = temp_folder("index-save").join("a.jpg");
+        write(&photo, b"one");
+        let catalogs = [temp_folder("index-save-1"), temp_folder("index-save-2")];
+        let indexer = Indexer {
+            model_dir: PathBuf::new(),
+            encoder: Mutex::new(None),
+            store: Mutex::new(None),
+        };
+        let vector = |x: f32| Indexed {
+            labels: None,
+            vector: Some(Ok(vec![x])),
+        };
+        let configs = catalogs
+            .each_ref()
+            .map(|c| Configs::open(&SearchStore::open(c).unwrap(), true).unwrap());
+        // The second's photo lands between two of the first's.
+        for (at, x) in [(0, 1.0), (1, 2.0), (0, 3.0)] {
+            let req = request(&photo, &catalogs[at], configs[at]);
+            indexer.save(&req, &vector(x)).unwrap();
+        }
+        for (at, x) in [(0, 3.0), (1, 2.0)] {
+            let store = SearchStore::open(&catalogs[at]).unwrap();
+            let config = configs[at].vector.unwrap();
+            let (found, _) = store
+                .vectors(std::slice::from_ref(&photo), config, 1, photo_key)
+                .unwrap();
+            assert_eq!(found, [(photo.clone(), vec![x])]);
+        }
+    }
+
+    #[test]
+    fn several_workers_note_the_bad_photo_and_answer_for_each() {
+        use crate::app::test_support::temp_folder;
+        let (dir, catalog) = (temp_folder("index-bad"), temp_folder("index-bad-catalog"));
+        let photos: Vec<PathBuf> = (0..5).map(|n| dir.join(format!("{n}.jpg"))).collect();
+        let px = [20, 90, 200, 255].repeat(64 * 48);
+        for p in &photos {
+            let quality = crate::decode::image_encode::JpegQuality::Export;
+            crate::decode::image_encode::encode_jpeg(p, 64, 48, &px, quality).unwrap();
+        }
+        write(&photos[2], b"not a photo");
+        let store = SearchStore::open(&catalog).unwrap();
+        let configs = Configs::open(&store, true).unwrap();
+        // No model there, which is no fault of the photos.
+        let mut pool = IndexPool::new(catalog.join("no-model")).unwrap();
+        for p in &photos {
+            pool.submit(request(p, &catalog, configs));
+        }
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let mut got = Vec::new();
+        while pool.busy() {
+            assert!(std::time::Instant::now() < deadline, "stalled");
+            got.extend(pool.poll());
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert_eq!(got.len(), 5);
+        let config = [configs.vector.unwrap()];
+        let untried = store.untried(&photos, &config, photo_key).unwrap();
+        assert_eq!(untried.len(), 4, "only the bad one is passed by");
+        assert!(!untried.contains(&photos[2]));
     }
 }

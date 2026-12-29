@@ -873,6 +873,8 @@ mod presets;
 mod score;
 mod search;
 #[cfg(not(target_arch = "wasm32"))]
+pub(crate) use auto_index::Input;
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) use search::SearchQuestion;
 pub(crate) use search::OFFERED as SEARCH_OFFERED;
 #[cfg(not(target_arch = "wasm32"))]

@@ -576,6 +576,8 @@ pub(crate) fn run(args: Args) -> i32 {
     let mut app = App::new(args.target);
     if args.auto_index {
         app.start_auto_index();
+        // The run's own settings hold no answer to "Turn on Search?".
+        app.set_search_on(true);
     }
     let mut driver = Driver {
         app,

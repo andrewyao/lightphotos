@@ -233,13 +233,17 @@ impl ApplicationHandler<UserEvent> for App {
         }
         #[cfg(not(target_arch = "wasm32"))]
         match &event {
-            WindowEvent::MouseInput { .. }
-            | WindowEvent::MouseWheel { .. }
-            | WindowEvent::CursorMoved { .. }
+            WindowEvent::MouseInput { state, .. } => self.note_input(match state {
+                ElementState::Pressed => app::Input::ButtonDown,
+                ElementState::Released => app::Input::ButtonUp,
+            }),
+            WindowEvent::CursorMoved { .. } => self.note_input(app::Input::Light),
+            WindowEvent::MouseWheel { .. }
             | WindowEvent::PinchGesture { .. }
             | WindowEvent::Touch(_)
-            | WindowEvent::Ime(_) => self.note_input(),
+            | WindowEvent::Ime(_) => self.note_input(app::Input::Heavy),
             WindowEvent::Focused(true) => self.window_focused(),
+            WindowEvent::Focused(false) => self.window_unfocused(),
             _ => {}
         }
         // egui sees each event first. Events it consumes skip the app.
@@ -502,7 +506,7 @@ impl ApplicationHandler<UserEvent> for App {
 impl App {
     pub(crate) fn key_input(&mut self, code: KeyCode, state: ElementState, egui_consumed: bool) {
         #[cfg(not(target_arch = "wasm32"))]
-        self.note_input();
+        self.note_input(app::Input::Heavy);
         if egui_consumed {
             let nav_key = state == ElementState::Pressed
                 && matches!(

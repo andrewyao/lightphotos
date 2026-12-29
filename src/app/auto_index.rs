@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Indexes every photo of the catalog for search, while the user is not
-//! busy. `jobs::library` walks the catalog's folders for photos the index
-//! lacks, and this hands them to the index worker one at a time, the open
-//! folder's first.
+//! busy, and gently while they only look around. `jobs::library` walks the
+//! catalog's folders for photos the index lacks, and this hands them to the
+//! index workers, the open folder's first.
 //!
 //! It is no batch: a batch holds the open undo step and is waited for, and
 //! this can run for hours. So it wakes the frame loop itself, through
@@ -16,8 +16,13 @@ use std::time::Duration;
 use crate::jobs::index::{IndexError, IndexOutcome, LABELS_OFFERED};
 use crate::jobs::library::{Event, Found, Scope, Walk};
 
-/// How long the user must leave the app alone.
+/// How long the user must leave the app alone for full speed.
 const QUIET: Duration = Duration::from_secs(5);
+/// How long after a key, a scroll or a pinch indexing stands still, so that
+/// what it moves on screen has the GPU to itself.
+const STILL: Duration = Duration::from_millis(500);
+/// The rest between two photos at the gentle pace.
+const GENTLE_GAP: Duration = Duration::from_millis(100);
 /// A pause this long gives the model's memory back.
 const KEEP_MODEL: Duration = Duration::from_secs(60);
 /// How often to check what no event reports: the power source, and whether
@@ -49,6 +54,26 @@ pub(crate) enum Pause {
     Working,
 }
 
+/// How fast automatic indexing goes when nothing holds it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Pace {
+    /// Every worker.
+    Full,
+    /// One photo at a time with a rest between, while the user looks around.
+    Gentle,
+}
+
+/// What the user just did, by what it asks of the GPU.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Input {
+    /// The pointer moved.
+    Light,
+    /// A key, a scroll or a pinch, which changes much of the screen.
+    Heavy,
+    ButtonDown,
+    ButtonUp,
+}
+
 struct Conditions {
     on: bool,
     ours: bool,
@@ -58,25 +83,33 @@ struct Conditions {
     on_battery: bool,
     app_at_rest: bool,
     since_input: Duration,
+    since_heavy: Duration,
+    /// A mouse button is down, as in a slider drag or a pan.
+    button_held: bool,
 }
 
 impl Conditions {
-    /// The first reason to wait, those the user can act on ahead of those
-    /// that pass.
-    fn pause(&self) -> Option<Pause> {
-        [
+    /// The pace, or the first reason to wait, those the user can act on ahead
+    /// of those that pass.
+    fn pace(&self) -> Result<Pace, Pause> {
+        let held = [
             (!self.on, Pause::Off),
             (!self.ours, Pause::OtherWindow),
             (!self.able, Pause::NoModel),
             (self.failed, Pause::Failed),
             (self.on_battery, Pause::Battery),
             (
-                !self.app_at_rest || self.since_input < QUIET,
+                !self.app_at_rest || self.button_held || self.since_heavy < STILL,
                 Pause::Working,
             ),
         ]
         .into_iter()
-        .find_map(|(holds, why)| holds.then_some(why))
+        .find_map(|(holds, why)| holds.then_some(why));
+        match held {
+            Some(why) => Err(why),
+            None if self.since_input < QUIET => Ok(Pace::Gentle),
+            None => Ok(Pace::Full),
+        }
     }
 }
 
@@ -168,6 +201,10 @@ pub(crate) struct AutoIndex {
     failed: bool,
     lock: Option<std::fs::File>,
     last_input: Instant,
+    last_heavy: Instant,
+    button_held: bool,
+    /// When the last photo landed.
+    landed_at: Instant,
     /// The answers that take a system call, and when they were asked for.
     checked: Option<(Instant, Checked)>,
     pause: Option<Pause>,
@@ -200,10 +237,25 @@ impl Default for AutoIndex {
             failed: false,
             lock: None,
             last_input: now,
+            last_heavy: now,
+            button_held: false,
+            landed_at: now,
             checked: None,
             pause: None,
             paused_at: None,
             wake_at: None,
+        }
+    }
+}
+
+impl AutoIndex {
+    /// Whether another photo may go to the workers now.
+    fn may_submit(&self, pace: Pace, now: Instant) -> bool {
+        match pace {
+            Pace::Full => true,
+            Pace::Gentle => {
+                self.in_flight.is_empty() && now.duration_since(self.landed_at) >= GENTLE_GAP
+            }
         }
     }
 }
@@ -306,8 +358,20 @@ impl App {
     }
 
     /// The user touched the keyboard, mouse or trackpad.
-    pub(crate) fn note_input(&mut self) {
-        self.auto_index.last_input = Instant::now();
+    pub(crate) fn note_input(&mut self, input: Input) {
+        let (auto, now) = (&mut self.auto_index, Instant::now());
+        auto.last_input = now;
+        match input {
+            Input::Light => {}
+            Input::Heavy => auto.last_heavy = now,
+            Input::ButtonDown => auto.button_held = true,
+            Input::ButtonUp => auto.button_held = false,
+        }
+    }
+
+    /// The window lost focus, and with it the release of a held button.
+    pub(crate) fn window_unfocused(&mut self) {
+        self.auto_index.button_held = false;
     }
 
     /// The window came to the front, maybe after photos were added outside.
@@ -366,7 +430,8 @@ impl App {
         let now = Instant::now();
         let checked = self.auto_index_checks(now);
         let since_input = now.duration_since(self.auto_index.last_input);
-        let pause = Conditions {
+        let since_heavy = now.duration_since(self.auto_index.last_heavy);
+        let pace = Conditions {
             on: self.auto_index_wanted(),
             ours: checked.ours,
             able: model || LABELS_OFFERED,
@@ -374,8 +439,11 @@ impl App {
             on_battery: checked.on_battery,
             app_at_rest: at_rest && !self.batch_running() && !self.slideshow_playing(),
             since_input,
+            since_heavy,
+            button_held: self.auto_index.button_held,
         }
-        .pause();
+        .pace();
+        let pause = pace.err();
         self.auto_index.pause = pause;
         self.auto_index.paused_at = match pause {
             Some(_) => self.auto_index.paused_at.or(Some(now)),
@@ -395,9 +463,9 @@ impl App {
         {
             self.ask_for_search_model();
         }
-        if pause.is_none() {
+        if let Ok(pace) = pace {
             let open = self.playlist.as_ref().map(|pl| pl.dir().to_path_buf());
-            while self.index_worker_free() {
+            while self.auto_index.may_submit(pace, now) && self.index_worker_free() {
                 let Some(photo) = self.auto_index.backlog.take(open.as_deref()) else {
                     break;
                 };
@@ -415,7 +483,7 @@ impl App {
             _ if left == 0 => None,
             // Once more, to give the model's memory back.
             Some(Pause::Off | Pause::Failed) => self.index_worker_up().then_some(RECHECK),
-            Some(Pause::Working) if since_input < QUIET => Some(QUIET - since_input),
+            Some(Pause::Working) if since_heavy < STILL => Some(STILL - since_heavy),
             Some(Pause::Working) => Some(Duration::from_secs(1)),
             Some(_) => Some(RECHECK),
             None => Some(POLL),
@@ -448,7 +516,7 @@ impl App {
         if !same_catalog {
             auto.backlog = Backlog::default();
             auto.counts.clear();
-            // A late vector of the last catalog must not go into this one.
+            // A late answer for the last catalog says nothing of this one.
             auto.in_flight.clear();
             auto.lock = None;
             auto.failed = false;
@@ -567,6 +635,7 @@ impl App {
         if !self.auto_index.in_flight.remove(&outcome.path) {
             return;
         }
+        self.auto_index.landed_at = Instant::now();
         let model_error = |e: &IndexError| matches!(e, IndexError::Model(_));
         if outcome.result.errors().any(model_error) {
             self.auto_index.model_errors += 1;
@@ -607,16 +676,18 @@ mod tests {
             on_battery: false,
             app_at_rest: true,
             since_input: QUIET,
+            since_heavy: QUIET,
+            button_held: false,
         }
     }
 
     #[test]
     fn indexing_runs_only_when_nothing_holds_it() {
-        assert_eq!(clear().pause(), None);
+        assert_eq!(clear().pace(), Ok(Pace::Full));
         let with = |change: fn(&mut Conditions)| {
             let mut c = clear();
             change(&mut c);
-            c.pause()
+            c.pace().err()
         };
         assert_eq!(with(|c| c.on = false), Some(Pause::Off));
         assert_eq!(with(|c| c.ours = false), Some(Pause::OtherWindow));
@@ -624,7 +695,38 @@ mod tests {
         assert_eq!(with(|c| c.failed = true), Some(Pause::Failed));
         assert_eq!(with(|c| c.on_battery = true), Some(Pause::Battery));
         assert_eq!(with(|c| c.app_at_rest = false), Some(Pause::Working));
-        assert_eq!(with(|c| c.since_input = QUIET / 2), Some(Pause::Working));
+        assert_eq!(with(|c| c.button_held = true), Some(Pause::Working));
+        assert_eq!(with(|c| c.since_heavy = STILL / 2), Some(Pause::Working));
+    }
+
+    #[test]
+    fn indexing_goes_gently_while_the_user_looks_around() {
+        let mut c = clear();
+        c.since_input = Duration::ZERO;
+        assert_eq!(c.pace(), Ok(Pace::Gentle));
+        c.since_heavy = STILL;
+        assert_eq!(c.pace(), Ok(Pace::Gentle), "a scroll that has ended");
+
+        let mut auto = AutoIndex::default();
+        let landed = auto.landed_at;
+        assert!(!auto.may_submit(Pace::Gentle, landed + GENTLE_GAP / 2));
+        assert!(auto.may_submit(Pace::Gentle, landed + GENTLE_GAP));
+        auto.in_flight.insert("a.jpg".into());
+        assert!(!auto.may_submit(Pace::Gentle, landed + GENTLE_GAP * 9));
+        assert!(auto.may_submit(Pace::Full, landed));
+    }
+
+    #[test]
+    fn a_held_button_is_let_go_by_its_release_or_the_window() {
+        let (mut app, _dir, _) = folder_app("auto-held", 1);
+        app.note_input(Input::ButtonDown);
+        app.note_input(Input::Light);
+        assert!(app.auto_index.button_held);
+        app.note_input(Input::ButtonUp);
+        assert!(!app.auto_index.button_held);
+        app.note_input(Input::ButtonDown);
+        app.window_unfocused();
+        assert!(!app.auto_index.button_held);
     }
 
     #[test]

@@ -2,8 +2,8 @@
 
 //! Search, and the "Index for Search" run that feeds it: the App side of
 //! `crate::jobs::index` and `crate::jobs::query`. Indexing queues the photos
-//! the catalog's index lacks, keeps the worker fed, and stores what it finds
-//! as it lands. The index is the catalog's, so a run carries on across a
+//! the catalog's index lacks, keeps the workers fed, and they save what they
+//! find. The index is the catalog's, so a run carries on across a
 //! folder change. Without the model a search is by word: file names, and on
 //! macOS the labels the system gives a photo. A search narrows
 //! and orders the Grid like its other filters, and ends with the folder.
@@ -24,14 +24,11 @@ mod native {
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
     use std::sync::{Arc, OnceLock};
 
-    use crate::jobs::index::{
-        photo_key, Configs, IndexError, IndexOutcome, IndexPool, IndexRequest, Wants,
-        LABELS_OFFERED,
-    };
+    use crate::jobs::index::{photo_key, Configs, IndexPool, IndexRequest, Wants, LABELS_OFFERED};
     use crate::jobs::photo_job::PhotoJob;
     use crate::jobs::query::{QueryPool, QueryRequest};
     use crate::search::models::{ModelError, ModelStore, SIGLIP2};
-    use crate::search::store::{ConfigId, SearchStore, StoreError};
+    use crate::search::store::SearchStore;
 
     static MODELS_DIR_OVERRIDE: OnceLock<PathBuf> = OnceLock::new();
 
@@ -126,20 +123,6 @@ mod native {
         cancel: Arc<AtomicBool>,
         thread: std::thread::JoinHandle<Result<(), ModelError>>,
         then: Waiting,
-    }
-
-    /// Note a photo that can't be read, unless its file changed or went away
-    /// while it was: that says nothing of the file as it is now.
-    fn put_failure(
-        index: &mut SearchStore,
-        o: &IndexOutcome,
-        config: ConfigId,
-        e: &IndexError,
-    ) -> Result<(), StoreError> {
-        if matches!(e, IndexError::Photo(_)) && photo_key(&o.path) == Some(o.key) {
-            return index.put_failure(&o.path, o.key, config);
-        }
-        Ok(())
     }
 
     impl App {
@@ -372,7 +355,7 @@ mod native {
                 .as_mut()
                 .map(IndexPool::poll)
                 .unwrap_or_default();
-            let landed = !outcomes.is_empty();
+            let mut landed = false;
             for o in outcomes {
                 let picked = self
                     .search
@@ -383,10 +366,9 @@ mod native {
                     for e in o.result.errors() {
                         eprintln!("[search] {}: {e}", o.path.display());
                     }
-                    if let Err(e) = self.store_outcome(&o) {
-                        eprintln!("[search] {}: {e}", o.path.display());
-                    }
                 }
+                // Only a run the user asked for shows its progress.
+                landed |= picked;
                 self.land_auto_index(&o);
             }
 
@@ -437,25 +419,6 @@ mod native {
             }
         }
 
-        fn store_outcome(&mut self, o: &IndexOutcome) -> Result<(), String> {
-            let Store { index, configs, .. } = self.search_store()?;
-            if let (Some(result), Some(config)) = (&o.result.labels, configs.labels) {
-                match result {
-                    Ok(labels) => index.put_labels(&o.path, o.key, config, labels),
-                    Err(e) => put_failure(index, o, config, e),
-                }
-                .map_err(|e| e.to_string())?;
-            }
-            if let (Some(result), Some(config)) = (&o.result.vector, configs.vector) {
-                match result {
-                    Ok(vec) => index.put_vector(&o.path, o.key, config, vec),
-                    Err(e) => put_failure(index, o, config, e),
-                }
-                .map_err(|e| e.to_string())?;
-            }
-            Ok(())
-        }
-
         /// Whether the index worker takes another photo. Starts it if needed.
         /// A run the user asked for has it to itself.
         pub(in crate::app) fn index_worker_free(&mut self) -> bool {
@@ -501,10 +464,11 @@ mod native {
 
         /// False when the photo is indexed already.
         fn submit_wanted(&mut self, path: PathBuf, key: i64) -> bool {
-            let wants = self
-                .search_store()
-                .and_then(|s| s.configs.wants(&s.index, &path).map_err(|e| e.to_string()));
-            let wants = match wants {
+            let wants = self.search_store().and_then(|s| {
+                let wants = s.configs.wants(&s.index, &path);
+                Ok((wants.map_err(|e| e.to_string())?, s.dir.clone(), s.configs))
+            });
+            let (wants, catalog_dir, configs) = match wants {
                 Ok(wants) => wants,
                 Err(e) => {
                     eprintln!("[search] {}: {e}", path.display());
@@ -517,7 +481,13 @@ mod native {
             if wants == Wants::default() {
                 return false;
             }
-            pool.submit(IndexRequest { path, key, wants });
+            pool.submit(IndexRequest {
+                path,
+                key,
+                wants,
+                catalog_dir,
+                configs,
+            });
             true
         }
 

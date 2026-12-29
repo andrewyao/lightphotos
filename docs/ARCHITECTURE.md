@@ -1005,8 +1005,8 @@ size and SHA-256 checked
 write_atomic_with"]
     stale["SearchStore::stale
 labels or vector missing"]
-    pool["IndexPool: 1 worker
-low priority"]
+    pool["IndexPool: up to 2 workers
+low priority, one shared model"]
     lab["labels::classify
 macOS only, about 6 ms"]
     enc["ImageEncoder (search/vector.rs)
@@ -1036,8 +1036,14 @@ the open folder first"]
     may -->|"wait"| back
 ```
 
-- It waits while the user works (5 s with no input), while the app has other
-  work, and on battery (`shell/power.rs`).
+- It has two speeds (`Conditions::pace`). After 5 s with no input it uses all
+  workers. While the user moves the pointer or clicks, it does one photo at a
+  time with a 100 ms rest.
+- It waits for 0.5 s after a key, a scroll or a pinch, and while a mouse button
+  is down. It also waits while the app has other work, and on battery
+  (`shell/power.rs`).
+- The workers save their results. Each request names its catalog, so a late
+  result goes to the correct index after a catalog switch.
 - It is not in `batch_running`, because a batch holds the open undo step and
   the `idle` of `--drive`. `auto_index_wake_at` wakes the frame loop.
 - `Configs` holds what this computer can work out now: labels on macOS, vectors
