@@ -53,6 +53,8 @@ pub(crate) struct BulkDelete {
     view_dirty: bool,
     held: HeldGroups,
     total: usize,
+    /// The photos go from Apple Photos, not to the Trash.
+    from_photos: bool,
     errors: usize,
     last_err: Option<String>,
 
@@ -245,6 +247,8 @@ impl App {
             return;
         }
         let total = paths.len();
+        let from_photos = cfg!(feature = "apple-photos")
+            && paths.iter().any(|p| crate::apple_photos::in_mirror(p));
         let held = self.whole_groups(&paths);
         let (done_tx, done_rx) = channel();
 
@@ -282,6 +286,7 @@ impl App {
             view_dirty: false,
             held,
             total,
+            from_photos,
             errors: 0,
             last_err: None,
             done_tx,
@@ -382,10 +387,12 @@ impl App {
                 self.prune_deleted(d);
             }
         } else {
-            self.set_status(
-                StatusKind::Progress,
-                (crate::i18n::t().deleting)(d.done(), d.total),
-            );
+            let t = crate::i18n::t();
+            let deleting = match d.from_photos {
+                true => t.photos_deleting,
+                false => t.deleting,
+            };
+            self.set_status(StatusKind::Progress, deleting(d.done(), d.total));
         }
         self.request_redraw();
     }
@@ -484,9 +491,13 @@ impl App {
             return;
         }
         let t = crate::i18n::t();
+        let (deleted, partial) = match d.from_photos {
+            true => (t.photos_deleted, t.photos_deleted_partial),
+            false => (t.deleted, t.deleted_partial),
+        };
         match d.last_err {
-            None => self.set_status(StatusKind::Success, (t.deleted)(n)),
-            Some(e) => self.set_status(StatusKind::Error, (t.deleted_partial)(n, d.total, &e)),
+            None => self.set_status(StatusKind::Success, deleted(n)),
+            Some(e) => self.set_status(StatusKind::Error, partial(n, d.total, &e)),
         }
     }
 

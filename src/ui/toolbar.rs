@@ -786,12 +786,20 @@ pub(super) fn strip_bar(ui: &mut egui::Ui, app: &App, out: &mut FrameOutput) {
             let delete = egui::Button::new(egui::RichText::new(t.delete).color(colors.danger));
             if ui
                 .add_enabled(app.delete_available() && !app.read_only(), delete)
-                .on_hover_text(t.delete_selection_tip)
+                .on_hover_text(delete_tip(app))
                 .clicked()
             {
                 out.actions.push(UiAction::RequestBulk(BulkKind::Delete));
             }
         });
+}
+
+/// What Delete does with the photos here.
+fn delete_tip(app: &App) -> &'static str {
+    match app.deletes_from_photos() {
+        true => t().photos_delete_tip,
+        false => t().delete_selection_tip,
+    }
 }
 
 /// Copy Adjustment, a cog that opens Copy Settings, and Apply Adjustment as
@@ -960,7 +968,7 @@ pub(super) fn pick_actions(ui: &mut egui::Ui, app: &App, out: &mut FrameOutput) 
             );
             if ui
                 .add_enabled(app.delete_available() && !app.read_only(), delete)
-                .on_hover_text(t.delete_selection_tip)
+                .on_hover_text(delete_tip(app))
                 .clicked()
             {
                 out.actions.push(UiAction::RequestDeletePicks);

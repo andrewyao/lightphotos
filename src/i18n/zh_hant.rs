@@ -626,6 +626,11 @@ pub static ZH_HANT: Strings = Strings {
     },
 
 
+    photos_delete_tip: "從 Apple 照片中刪除所選照片 (Delete)",
+    photos_delete_n: |n| format!("刪除 {n} 張照片"),
+    photos_deleting: |done, total| format!("正在從 Apple 照片中刪除 {done}/{total}\u{2026}"),
+    photos_deleted: |n| format!("已將 {n} 張照片移到 Apple 照片的「最近刪除」"),
+    photos_deleted_partial: |n, total, e| format!("已從 Apple 照片中刪除 {n}/{total} 張 \u{2014} 最後的錯誤：{e}"),
     deleting: if WEB {
         |done, total| format!("正在刪除 {done}/{total}\u{2026}")
     } else {
@@ -1034,6 +1039,7 @@ pub static ZH_HANT: Strings = Strings {
         rotate_left: "向左旋轉",
         rotate_right: "向右旋轉",
         move_to_trash: "移到垃圾桶",
+        delete_from_photos: "刪除照片",
         group_selected: "堆疊",
         group_bursts: "依拍攝時間自動堆疊",
         ungroup: "取消堆疊",

@@ -442,6 +442,8 @@ struct MenuBar {
     _menu: Menu,
     /// Each command's item and the enabled state last pushed to AppKit.
     items: Vec<(MenuCommand, MenuItem, Cell<bool>)>,
+    /// Whether Move to Trash reads as a delete from Apple Photos.
+    from_photos: Cell<bool>,
 }
 
 thread_local! {
@@ -463,8 +465,8 @@ pub fn install(proxy: EventLoopProxy<UserEvent>) {
     BAR.with_borrow_mut(|bar| *bar = Some(build(i18n::lang())));
 }
 
-/// Match each item's enabled state to `App::menu_enabled`, and rebuild the
-/// menus after a language change.
+/// Match each item's enabled state to `App::menu_enabled`, and Move to Trash's
+/// name to what it does here, and rebuild the menus after a language change.
 pub fn refresh(app: &App) {
     BAR.with_borrow_mut(|bar| {
         let Some(current) = bar else { return };
@@ -476,6 +478,17 @@ pub fn refresh(app: &App) {
             if enabled != shown.get() {
                 item.set_enabled(enabled);
                 shown.set(enabled);
+            }
+        }
+        let from_photos = app.deletes_from_photos();
+        if from_photos != current.from_photos.replace(from_photos) {
+            let m = &i18n::t().menu;
+            let name = match from_photos {
+                true => m.delete_from_photos,
+                false => m.move_to_trash,
+            };
+            for (_, item, _) in (current.items.iter()).filter(|(c, ..)| *c == C::MoveToTrash) {
+                item.set_text(name);
             }
         }
     });
@@ -502,6 +515,7 @@ fn build(lang: Lang) -> MenuBar {
         lang,
         _menu: menu,
         items,
+        from_photos: Cell::new(false),
     }
 }
 

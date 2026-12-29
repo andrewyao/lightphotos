@@ -665,6 +665,11 @@ pub static DE: Strings = Strings {
     },
 
 
+    photos_delete_tip: "Ausgewählte Fotos aus Apple Fotos löschen (Delete)",
+    photos_delete_n: |n| format!("{n} Fotos löschen"),
+    photos_deleting: |done, total| format!("{done}/{total} werden aus Apple Fotos gelöscht\u{2026}"),
+    photos_deleted: |n| format!("{n} Foto(s) in Apple Fotos nach „Zuletzt gelöscht“ bewegt"),
+    photos_deleted_partial: |n, total, e| format!("{n}/{total} aus Apple Fotos gelöscht \u{2014} letzter Fehler: {e}"),
     deleting: if WEB {
         |done, total| format!("{done}/{total} werden gelöscht\u{2026}")
     } else {
@@ -1141,6 +1146,7 @@ pub static DE: Strings = Strings {
         rotate_left: "Nach links drehen",
         rotate_right: "Nach rechts drehen",
         move_to_trash: "In den Papierkorb legen",
+        delete_from_photos: "Fotos löschen",
         group_selected: "Stapeln",
         group_bursts: "Auto-Stapel nach Aufnahmezeit",
         ungroup: "Stapel auflösen",

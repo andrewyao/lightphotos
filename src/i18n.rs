@@ -781,6 +781,13 @@ pub struct Strings {
     // Window titles.
 
     // Status messages.
+    /// The `photos_delete` texts are for Apple Photos, whose photos go to its
+    /// own Recently Deleted and not to the Trash.
+    pub photos_delete_tip: &'static str,
+    pub photos_delete_n: fn(usize) -> String,
+    pub photos_deleting: fn(usize, usize) -> String,
+    pub photos_deleted: fn(usize) -> String,
+    pub photos_deleted_partial: fn(usize, usize, &str) -> String,
     pub deleting: fn(usize, usize) -> String,
     pub deleted: fn(usize) -> String,
     pub deleted_partial: fn(usize, usize, &str) -> String,
@@ -1309,6 +1316,8 @@ pub struct MenuStrings {
     pub rotate_left: &'static str,
     pub rotate_right: &'static str,
     pub move_to_trash: &'static str,
+    /// Move to Trash's name while the photos are Apple Photos'.
+    pub delete_from_photos: &'static str,
     pub group_selected: &'static str,
     pub group_bursts: &'static str,
     pub ungroup: &'static str,
@@ -1882,6 +1891,8 @@ mod tests {
                 t.confirm_auto_tone,
                 t.confirm_delete,
                 t.trash_group_photos,
+                t.photos_delete_n,
+                t.photos_deleted,
                 t.presets_skipped,
                 t.preset_default_name,
                 t.deleted,
@@ -1896,6 +1907,7 @@ mod tests {
                 t.confirm_delete_groups,
                 t.delete_group_prompt,
                 t.deleting,
+                t.photos_deleting,
             ] {
                 let text = f(7342, 5821);
                 assert!(

@@ -26,7 +26,7 @@ the primary modifier on macOS. On Linux, Windows and the browser it is `Ctrl`.
 | `Shift`+arrows | Extend the selection (library) |
 | `Cmd`+`G` | Group the selected cells into one stack; a selected stack brings all its members |
 | `Cmd`+`Shift`+`G` | Ungroup the selected stacks; their photos come back selected |
-| `Shift`+`Delete` | Delete Group: for the selected stacks, either Remove Group (keep every photo as a single) or move every member to the Trash |
+| `Shift`+`Delete` | Delete Group: for the selected stacks, either Remove Group (keep every photo as a single) or move every member to the Trash (in Apple Photos, to its Recently Deleted) |
 
 ## Rate, flag and label
 
@@ -73,7 +73,7 @@ the primary modifier on macOS. On Linux, Windows and the browser it is `Ctrl`.
 | `Cmd`+`Shift`+`Y` | Apply settings to the selection (after a confirm) |
 | `Cmd`+`Shift`+`N` | Save the photo's settings as a new preset, named in a prompt |
 | `Cmd`+`Shift`+`E` | Open or close the export form: a folder (`Exports/` by default) or an Immich server, and an output size. `Enter` exports, `Esc` closes. Edits are baked in and files are never overwritten |
-| `Delete` | Move the selection to the Trash, after a confirm; a selected stack counts as all its photos. In the browser, deletes permanently |
+| `Delete` | Move the selection to the Trash, after a confirm; a selected stack counts as all its photos. In Apple Photos, macOS asks instead and the photos go to Recently Deleted. In the browser, deletes permanently |
 
 ## Keyboard focus
 

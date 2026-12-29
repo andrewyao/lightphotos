@@ -53,8 +53,8 @@ downloads from iCloud when you open, export, score or paint on it.
 
 Ratings and edits stay in LightPhotos until you choose File > Send to Apple
 Photos, which adds your edited version there and can mark Picks as favorites.
-Photos keeps the original. Moving a photo to the Trash puts it in Photos'
-Recently Deleted.
+Photos keeps the original. Deleting a photo there asks once, in macOS's own
+dialog, and moves it to Photos' Recently Deleted.
 
 This is in the downloaded app (`scripts/make-dmg.sh`), not in the App Store
 build or a plain `cargo run`. It doesn't show albums, videos or Live Photo

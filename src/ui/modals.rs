@@ -84,7 +84,10 @@ pub(super) fn delete_group_modal(ui: &egui::Ui, app: &App, out: &mut FrameOutput
     };
     let focus = app.group_delete_focus();
     let t = t();
-    let trash = (t.trash_group_photos)(photos);
+    let trash = match app.deletes_from_photos() {
+        true => (t.photos_delete_n)(photos),
+        false => (t.trash_group_photos)(photos),
+    };
     let resp = form::dialog(ui.ctx(), "delete_group", form::DIALOG_WIDTH, |ui| {
         form::title(ui, t.delete_group_title);
         ui.label((t.delete_group_prompt)(photos, groups));

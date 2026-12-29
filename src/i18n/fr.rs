@@ -697,6 +697,11 @@ pub static FR: Strings = Strings {
         format!("{day:02}/{month:02}/{year} {hour:02}:{minute:02}")
     },
 
+    photos_delete_tip: "Supprimer les photos sélectionnées d’Apple Photos (Delete)",
+    photos_delete_n: |n| format!("Supprimer {n} photo{}", if n > 1 { "s" } else { "" }),
+    photos_deleting: |done, total| format!("Suppression de {done}/{total} dans Apple Photos\u{2026}"),
+    photos_deleted: |n| format!("{n} photo(s) placée(s) dans « Supprimés récemment » d’Apple Photos"),
+    photos_deleted_partial: |n, total, e| format!("{n}/{total} supprimées d’Apple Photos \u{2014} dernière erreur : {e}"),
     deleting: if WEB {
         |done, total| format!("Suppression de {done}/{total}\u{2026}")
     } else {
@@ -1187,6 +1192,7 @@ pub static FR: Strings = Strings {
         rotate_left: "Pivoter à gauche",
         rotate_right: "Pivoter à droite",
         move_to_trash: "Placer dans la Corbeille",
+        delete_from_photos: "Supprimer les photos",
         group_selected: "Regrouper en pile",
         group_bursts: "Pile auto par heure de prise de vue",
         ungroup: "Dissocier",

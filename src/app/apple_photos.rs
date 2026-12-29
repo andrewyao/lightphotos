@@ -545,6 +545,46 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn delete_leaves_the_asking_to_macos_and_never_says_trash() {
+        use winit::keyboard::KeyCode;
+        let _turn = kit::only(TWO);
+        let mut app = browsing(2);
+        app.select_single(0);
+        kit::library().allow_delete = false;
+        app.handle_key(KeyCode::Delete);
+        assert!(!app.confirm_open(), "no dialog of our own");
+        let t = crate::i18n::t();
+        assert_eq!(app.status_text(), Some((t.photos_deleting)(0, 1).as_str()));
+        until(&mut app, "the delete ends", |a| !a.bulk_delete_running());
+        assert_eq!(app.visible.len(), 2, "macOS asked, and was told no");
+
+        kit::library().allow_delete = true;
+        app.select_single(0);
+        app.handle_key(KeyCode::Delete);
+        until(&mut app, "the delete ends", |a| !a.bulk_delete_running());
+        assert_eq!(app.visible.len(), 1);
+        assert_eq!(app.status_text(), Some((t.photos_deleted)(1).as_str()));
+    }
+
+    #[test]
+    fn delete_stack_still_asks_but_not_about_the_trash() {
+        let _turn = kit::only(TWO);
+        let mut app = browsing(2);
+        app.selected = [0, 1].into();
+        app.sel = Some(0);
+        app.group_selected();
+        app.request_delete_group();
+        let t = crate::i18n::t();
+        let painted = crate::app::test_support::settled(&mut app);
+        assert!(
+            painted.has(&(t.photos_delete_n)(2)),
+            "{:?}",
+            painted.texts()
+        );
+        assert!(!painted.any_containing("Trash"), "{:?}", painted.texts());
+    }
+
+    #[test]
     fn exporting_needs_a_folder_outside_the_mirror() {
         let _turn = kit::only(TWO);
         let mut app = browsing(2);
