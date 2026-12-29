@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 pub(crate) use super::kit::Access;
 use super::mirror::{self, Photo};
@@ -59,24 +59,98 @@ pub(crate) fn ask_access() -> Access {
     kit::ask_access()
 }
 
+/// Whether Photos can be read. Never asks the user.
+pub(crate) fn can_fetch() -> bool {
+    kit::access() == Access::Granted
+}
+
+/// Raised once photos are deleted from the library through the app, so a
+/// [`Library`] listed before doesn't bring their files back.
+static DELETES: AtomicU64 = AtomicU64::new(0);
+
+/// The library as listed at one moment, for bringing every month up to date
+/// without listing it again for each.
+pub(crate) struct Library {
+    photos: Vec<(String, Option<SystemTime>)>,
+    /// Each month's photos, as places in `photos`.
+    months: HashMap<String, Vec<usize>>,
+    deletes: u64,
+}
+
+/// Lists the library and makes a folder for each month in it. `None` without
+/// permission.
+pub(crate) fn list_library() -> Result<Option<Library>, String> {
+    let _one = LISTING.lock().unwrap_or_else(PoisonError::into_inner);
+    let root = root().ok_or(NO_ROOT)?;
+    if !can_fetch() {
+        return Ok(None);
+    }
+    let deletes = DELETES.load(Ordering::Relaxed);
+    let photos = kit::list()?;
+    let months = mirror::assign_months(root, &photos)?;
+    Ok(Some(Library {
+        photos,
+        months,
+        deletes,
+    }))
+}
+
+impl Library {
+    /// The months' folders, newest first and the undated last.
+    pub(crate) fn months(&self) -> Vec<PathBuf> {
+        let Some(root) = root() else {
+            return Vec::new();
+        };
+        let mut names: Vec<&String> = self.months.keys().collect();
+        names.sort_by_key(|m| (*m == mirror::UNDATED, std::cmp::Reverse(*m)));
+        names.into_iter().map(|m| root.join(m)).collect()
+    }
+
+    /// Brings the month folder `dir` up to date. Other listings may run
+    /// between two calls, so opening a month never waits for them all.
+    pub(crate) fn sync(&self, dir: &Path) -> Result<Synced, String> {
+        if DELETES.load(Ordering::Relaxed) != self.deletes {
+            return sync_month(dir);
+        }
+        let _one = LISTING.lock().unwrap_or_else(PoisonError::into_inner);
+        let month = month_of_mirror(dir)?;
+        let here = self.months.get(&month).map_or(&[][..], Vec::as_slice);
+        sync_listed(dir, &self.photos, here)
+    }
+}
+
+fn month_of_mirror(dir: &Path) -> Result<String, String> {
+    let root = root().ok_or(NO_ROOT)?;
+    mirror::month_name(root, dir).ok_or_else(|| "not a month of Apple Photos".into())
+}
+
 /// Brings the month folder `dir` up to date. Without permission it does
 /// nothing: Photos would answer with an empty library, and every photo would
 /// leave the folder.
 pub(crate) fn sync_month(dir: &Path) -> Result<Synced, String> {
     let _one = LISTING.lock().unwrap_or_else(PoisonError::into_inner);
     let root = root().ok_or(NO_ROOT)?;
-    let month = mirror::month_name(root, dir).ok_or("not a month of Apple Photos")?;
+    let month = month_of_mirror(dir)?;
     let access = kit::access();
     if access != Access::Granted {
         return Ok(Synced::NoAccess(access));
     }
     let library = kit::list()?;
     let mut months = mirror::assign_months(root, &library)?;
-    let here: HashMap<String, _> = months
-        .remove(&month)
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|i| library.get(i).cloned())
+    let here = months.remove(&month).unwrap_or_default();
+    sync_listed(dir, &library, &here)
+}
+
+/// Makes `dir` hold the photos at `here` in `library`. The caller holds
+/// [`LISTING`].
+fn sync_listed(
+    dir: &Path,
+    library: &[(String, Option<SystemTime>)],
+    here: &[usize],
+) -> Result<Synced, String> {
+    let here: HashMap<String, _> = here
+        .iter()
+        .filter_map(|&i| library.get(i).cloned())
         .collect();
     // Photos takes milliseconds a photo to name a file, so only new ones
     // are asked.
@@ -189,6 +263,7 @@ pub(crate) fn delete(paths: &[PathBuf]) -> Result<bool, String> {
     if !kit::delete(&ids)? {
         return Ok(false);
     }
+    DELETES.fetch_add(1, Ordering::Relaxed);
     for path in paths {
         if let Err(e) = crate::paths::remove_if_present(path) {
             // The next sync of the month removes it.

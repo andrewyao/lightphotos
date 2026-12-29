@@ -137,6 +137,8 @@ impl App {
             Blocker::PresetName
         } else if self.import_dialog_open() {
             Blocker::GeotagImport
+        } else if self.search_question_open() {
+            Blocker::SearchQuestion
         } else if self.show_settings {
             Blocker::Settings
         } else {
@@ -239,8 +241,14 @@ impl App {
                 done(0)
             }
             Command::Filter(p) => {
+                if matches!(p.search, Some(Some(_))) {
+                    self.needs_search()?;
+                }
                 self.filter_grid(p);
-                done(self.visible_len())
+                Ok(Outcome {
+                    photos: self.visible_len(),
+                    pending: self.searching(),
+                })
             }
             Command::Sort(p) => {
                 self.sort_grid(p)?;
@@ -394,6 +402,17 @@ impl App {
                 Ok(Outcome {
                     photos: paths.len(),
                     pending: self.score_job.is_some(),
+                })
+            }
+            Command::Index(p) => {
+                let paths = self.resolve(&p.photos)?;
+                self.needs_search()?;
+                self.index_photos_from_command(&p.photos, paths.clone())?;
+                self.search_model_here()?;
+                Ok(Outcome {
+                    photos: paths.len(),
+                    pending: self.index_progress().is_some()
+                        || self.search_model_progress().is_some(),
                 })
             }
             Command::CopySettings(p) => {
@@ -573,6 +592,28 @@ impl App {
         })
     }
 
+    fn needs_search(&self) -> Result<(), CommandError> {
+        match self.no_search_reason() {
+            Some(reason) => Err(CommandError::Failed {
+                reason: reason.into(),
+            }),
+            None => Ok(()),
+        }
+    }
+
+    /// An error while the download question is up: the indexing run just
+    /// asked for waits on a person, and may never start.
+    fn search_model_here(&self) -> Result<(), CommandError> {
+        if self.search_question_open() {
+            return Err(CommandError::Failed {
+                reason: "the search model is not downloaded; it runs once a person says yes \
+                         to the download question on screen"
+                    .into(),
+            });
+        }
+        Ok(())
+    }
+
     /// Sets each filter `p` names. A star filter the toolbar shows as
     /// "unrated" (= 0, <= 0) becomes its `= 0`, and `>= 0` shows every photo,
     /// so the toolbar can always show the filter that is on.
@@ -612,10 +653,22 @@ impl App {
             }
             self.set_label_filter(shown);
         }
+        match p.search {
+            Some(Some(text)) => self.run_search(&text),
+            Some(None) => self.clear_search(),
+            None => {}
+        }
     }
 
     /// Sorts the Grid by `p.by`, in its natural direction unless `p.reverse`.
     fn sort_grid(&mut self, p: SortParams) -> Result<(), CommandError> {
+        if self.search_ranks().is_some() {
+            return Err(CommandError::Failed {
+                reason: "a search shows its best match first; end it with view.filter \
+                         {\"search\": null} to sort"
+                    .into(),
+            });
+        }
         let key = match p.by {
             SortKey::Name => GridSort::Name,
             SortKey::Time => GridSort::Time,

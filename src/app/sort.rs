@@ -148,7 +148,10 @@ impl App {
     /// Sort the Grid by `key` in its natural direction. A key already in use
     /// keeps its direction.
     pub(super) fn set_sort(&mut self, key: GridSort) {
-        if self.mode == ViewMode::Loupe || self.sort_order.key == key {
+        if self.mode == ViewMode::Loupe
+            || self.sort_order.key == key
+            || self.search_ranks().is_some()
+        {
             return;
         }
         if key == GridSort::Quality && !self.quality_sort_available() {
@@ -158,7 +161,7 @@ impl App {
     }
 
     pub(super) fn reverse_sort(&mut self) {
-        if self.mode == ViewMode::Loupe {
+        if self.mode == ViewMode::Loupe || self.search_ranks().is_some() {
             return;
         }
         let order = self.sort_order;

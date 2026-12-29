@@ -495,7 +495,18 @@ pub(super) fn grid_toolbar(ui: &mut egui::Ui, app: &App, out: &mut FrameOutput) 
                         if control.starts_group() {
                             ui.separator();
                         }
-                        let resp = control.widget(ui, app, out);
+                        // A search puts its best match first, whatever the sort.
+                        let sorts = matches!(
+                            control,
+                            ToolbarControl::Sort | ToolbarControl::SortDirection
+                        );
+                        let resp = if sorts && app.search_ranks().is_some() {
+                            ui.add_enabled_ui(false, |ui| control.widget(ui, app, out))
+                                .inner
+                                .on_disabled_hover_text(t.search_order_tip)
+                        } else {
+                            control.widget(ui, app, out)
+                        };
                         if resp.clicked() && !matches!(control, ToolbarControl::Sort) {
                             out.actions.push(control.action(app));
                         }
@@ -511,7 +522,6 @@ pub(super) fn grid_toolbar(ui: &mut egui::Ui, app: &App, out: &mut FrameOutput) 
                             out.actions.push(UiAction::CancelScoring);
                         }
                     }
-
                     region_focus_marker(ui, app, Region::Toolbar);
                 });
             });
@@ -816,7 +826,17 @@ fn all_photos_menu(ui: &mut egui::Ui, app: &App, out: &mut FrameOutput) {
     let gpx = cfg!(not(target_arch = "wasm32")) && app.has_playlist();
     let button = ui.add_enabled(any || gpx, egui::Button::new(actions_label(false)));
     egui::Popup::menu(&button).show(|ui| {
-        // Every entry edits, so a read-only folder turns them all off.
+        // The index is in the catalog, so a read-only folder can be indexed.
+        #[cfg(not(target_arch = "wasm32"))]
+        if app.search_on() {
+            let index = ui
+                .add_enabled(any, egui::Button::new(t.index_all))
+                .on_hover_text(t.index_all_tip);
+            if index.clicked() {
+                out.actions.push(UiAction::IndexAll);
+            }
+        }
+        // Every other entry edits, so a read-only folder turns them off.
         ui.add_enabled_ui(!app.read_only(), |ui| {
             ui.add_enabled_ui(any, |ui| {
                 if app.scoring_available()

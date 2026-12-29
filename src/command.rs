@@ -55,6 +55,8 @@ pub enum Command {
     Rotate(RotateParams),
     #[serde(rename = "photo.score")]
     Score(PhotosParams),
+    #[serde(rename = "photo.index")]
+    Index(PhotosParams),
     #[serde(rename = "develop.set")]
     Develop(DevelopParams),
     #[serde(rename = "develop.reset")]
@@ -187,15 +189,39 @@ pub struct FilterParams {
     /// The labels shown; an empty list clears the label filter.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub labels: Option<Vec<ColorLabel>>,
+    /// Shows only photos this finds, best match first: by file name, by a
+    /// word for what is in them, or once the search model is downloaded by a
+    /// description. `null` ends the search.
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub search: Option<Option<String>>,
 }
+
+/// The model reads 64 tokens, which this is always enough for.
+pub const MAX_SEARCH_CHARS: usize = 300;
 
 impl FilterParams {
     pub fn validate(&self) -> Result<(), CommandError> {
-        if self.rating.is_none() && self.flag.is_none() && self.labels.is_none() {
+        if self.rating.is_none()
+            && self.flag.is_none()
+            && self.labels.is_none()
+            && self.search.is_none()
+        {
             return Err(CommandError::bad_params(
                 "view.filter",
-                "give rating, flag, labels or a mix".into(),
+                "give rating, flag, labels, search or a mix".into(),
             ));
+        }
+        if let Some(Some(text)) = &self.search {
+            if text.trim().is_empty() || text.chars().count() > MAX_SEARCH_CHARS {
+                return Err(CommandError::bad_params(
+                    "view.filter",
+                    format!("search takes 1 to {MAX_SEARCH_CHARS} characters, or null to end it"),
+                ));
+            }
         }
         Ok(())
     }
@@ -574,6 +600,7 @@ fn apply_to_record(
         | Command::Navigate(_)
         | Command::AutoTone(_)
         | Command::Score(_)
+        | Command::Index(_)
         | Command::CopySettings(_)
         | Command::PasteSettings(_)
         | Command::Preset(_)
@@ -957,6 +984,8 @@ pub enum Blocker {
     TouchUp,
     PresetName,
     GeotagImport,
+    /// Whether to turn on Search, or download its model.
+    SearchQuestion,
     Settings,
 }
 
@@ -1095,6 +1124,7 @@ impl Command {
             Label(_) => "photo.label",
             Rotate(_) => "photo.rotate",
             Score(_) => "photo.score",
+            Index(_) => "photo.index",
             Develop(_) => "develop.set",
             Reset(_) => "develop.reset",
             AutoTone(_) => "develop.auto",
@@ -1128,7 +1158,7 @@ impl Command {
             }
             OpenFolder(_) | NewCatalog(_) | OpenCatalog(_) | SwitchCatalog(_) | View(_)
             | Zoom(_) | Filter(_) | Sort(_) | Select(_) | Navigate(_) | CopySettings(_)
-            | SavePreset(_) | AddPresetFolder(_) | Export(_) => false,
+            | SavePreset(_) | AddPresetFolder(_) | Export(_) | Index(_) => false,
         }
     }
 
@@ -1141,7 +1171,7 @@ impl Command {
             Label(p) => Some(&p.photos),
             Rotate(p) => Some(&p.photos),
             Develop(p) => Some(&p.photos),
-            Reset(p) | AutoTone(p) | Score(p) | PasteSettings(p) => Some(&p.photos),
+            Reset(p) | AutoTone(p) | Score(p) | Index(p) | PasteSettings(p) => Some(&p.photos),
             Monochrome(p) => Some(&p.photos),
             Crop(p) => Some(&p.photos),
             AddMask(p) => Some(&p.photos),
@@ -1200,6 +1230,11 @@ impl Command {
             Rotate(_) => ("Rotate 90 degrees.", true),
             Score(_) => (
                 "Score each photo's quality, as Actions > Score photos does. macOS only.",
+                false,
+            ),
+            Index(_) => (
+                "Index each photo for search, as Index for Search does. Off macOS \
+                 the first run asks to download the search model.",
                 false,
             ),
             Develop(_) => (
@@ -1307,6 +1342,7 @@ impl Command {
                 })),
                 flag: Some(FlagShown::Picked),
                 labels: None,
+                search: None,
             }),
             Command::Sort(SortParams {
                 by: SortKey::Rating,
@@ -1335,6 +1371,7 @@ impl Command {
                 photos: Photos::Selected,
             }),
             Command::Score(PhotosParams { photos: some() }),
+            Command::Index(PhotosParams { photos: some() }),
             Command::Develop(DevelopParams {
                 controls,
                 photos: Photos::Selected,

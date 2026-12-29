@@ -131,6 +131,52 @@ pub(crate) fn delete_group_tab_order() -> Vec<Role> {
         .collect()
 }
 
+/// Asks whether to turn on Search, or to download the model it needs. The
+/// second comes only after a yes to the first.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn search_question_modal(ui: &egui::Ui, app: &App, out: &mut FrameOutput) {
+    use crate::app::SearchQuestion;
+    let Some(question) = app.search_question() else {
+        return;
+    };
+    let t = t();
+    let yes = match question {
+        SearchQuestion::TurnOn => t.turn_on,
+        SearchQuestion::DownloadModel => t.download,
+    };
+    let resp = form::dialog(ui.ctx(), "search_question", form::DIALOG_WIDTH, |ui| {
+        match question {
+            SearchQuestion::TurnOn => {
+                form::title(ui, t.search_ask_title);
+                ui.label(t.search_ask_body);
+                if app.auto_index_on() {
+                    ui.label(t.search_ask_auto);
+                }
+                form::hint(ui, t.search_ask_later);
+            }
+            SearchQuestion::DownloadModel => {
+                let mb = crate::search::models::SIGLIP2.download_bytes() / 1_000_000;
+                form::title(ui, t.search_model_title);
+                ui.label((t.search_model_body)(mb));
+                if let Some(without) = super::search::without_model(app) {
+                    form::hint(ui, without);
+                }
+            }
+        }
+        let buttons = [
+            Button::new(t.not_now, Role::Cancel),
+            Button::new(yes, Role::Primary),
+        ];
+        if let Some(role) = form::footer(ui, &buttons) {
+            out.actions
+                .push(UiAction::AnswerSearchQuestion(role == Role::Primary));
+        }
+    });
+    if resp.should_close() {
+        out.actions.push(UiAction::AnswerSearchQuestion(false));
+    }
+}
+
 /// Confirms deleting one preset. This can't go through `confirm_modal`, whose
 /// text is built from the selected photo count, which has nothing to do with
 /// deleting a preset.
@@ -576,6 +622,9 @@ pub(super) fn settings_modal(ui: &egui::Ui, app: &App, out: &mut FrameOutput) {
             labels.push(t.settings_version);
             labels.push(t.settings_updates);
         }
+        if crate::app::SEARCH_OFFERED {
+            labels.push(t.settings_search);
+        }
         #[cfg(not(target_arch = "wasm32"))]
         if app.comfy.enabled() {
             labels.extend([t.comfy_server, t.comfy_models, t.comfy_features]);
@@ -632,6 +681,37 @@ pub(super) fn settings_modal(ui: &egui::Ui, app: &App, out: &mut FrameOutput) {
                         });
                     }
                 });
+                #[cfg(not(target_arch = "wasm32"))]
+                if crate::app::SEARCH_OFFERED {
+                    form.section(ui, t.settings_search, |ui| {
+                        form.row(ui, "", |ui| {
+                            let mut on = app.search_on();
+                            if ui.checkbox(&mut on, t.search_enable).changed() {
+                                out.actions.push(UiAction::SetSearch(on));
+                            }
+                            form::hint(ui, t.search_ask_body);
+                        });
+                        if !app.search_on() {
+                            return;
+                        }
+                        if let Some(without) = super::search::without_model(app) {
+                            form.row(ui, "", |ui| {
+                                super::search::get_model(ui, app, out);
+                                form::hint(ui, without);
+                            });
+                        }
+                        form.row(ui, "", |ui| {
+                            let mut on = app.auto_index_on();
+                            if ui.checkbox(&mut on, t.auto_index).changed() {
+                                out.actions.push(UiAction::SetAutoIndex(on));
+                            }
+                            form::hint(ui, t.auto_index_hint);
+                            for line in auto_index_lines(app) {
+                                ui.label(line);
+                            }
+                        });
+                    });
+                }
                 #[cfg(target_os = "macos")]
                 form.section(ui, t.develop, |ui| {
                     form.row(ui, t.settings_raw, |ui| {
@@ -654,6 +734,39 @@ pub(super) fn settings_modal(ui: &egui::Ui, app: &App, out: &mut FrameOutput) {
     if resp.should_close() {
         out.actions.push(UiAction::CloseSettings);
     }
+}
+
+/// How far automatic indexing is, why it waits, and what it leaves out.
+#[cfg(not(target_arch = "wasm32"))]
+fn auto_index_lines(app: &App) -> Vec<String> {
+    use crate::app::AutoIndexPause as Pause;
+    let t = t();
+    let s = app.auto_index_status();
+    if matches!(s.pause, Some(Pause::Off | Pause::NoModel)) {
+        return Vec::new();
+    }
+    let mut lines = Vec::new();
+    if s.left > 0 {
+        lines.push((t.auto_index_left)(s.left, s.total));
+        let why = match s.pause {
+            None | Some(Pause::Off | Pause::NoModel) => None,
+            Some(Pause::Working) => Some(t.auto_index_waits),
+            Some(Pause::Battery) => Some(t.auto_index_battery),
+            Some(Pause::OtherWindow) => Some(t.auto_index_other_window),
+            Some(Pause::Failed) => Some(t.auto_index_failed),
+        };
+        lines.extend(why.map(str::to_string));
+    } else if s.looking {
+        lines.push(t.auto_index_looking.to_string());
+    } else if s.pause == Some(Pause::Failed) {
+        lines.push(t.auto_index_failed.to_string());
+    } else {
+        lines.push(t.auto_index_done.to_string());
+    }
+    if s.away > 0 {
+        lines.push((t.auto_index_away)(s.away));
+    }
+    lines
 }
 
 /// A file size for a download button: gigabytes to one decimal, or whole

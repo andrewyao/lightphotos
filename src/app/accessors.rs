@@ -229,6 +229,14 @@ impl App {
         self.show_settings
     }
 
+    /// Whether a question about Search is up.
+    pub(crate) fn search_question_open(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        return self.search_question().is_some();
+        #[cfg(target_arch = "wasm32")]
+        false
+    }
+
     /// Whether a right click on a photo opens its menu: nothing that holds
     /// the keyboard is up, which is when the menu's keys would act too.
     pub(crate) fn photo_menu_available(&self) -> bool {
@@ -237,6 +245,7 @@ impl App {
             && !self.confirm_open()
             && !self.cropping()
             && !self.show_settings
+            && !self.search_question_open()
             && !self.catalog_prompt_open()
     }
 

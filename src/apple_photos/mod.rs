@@ -31,8 +31,8 @@ mod sync;
 
 #[cfg(all(target_os = "macos", feature = "apple-photos"))]
 pub(crate) use sync::{
-    ask_access, count_edited, delete, ensure_local, evict, is_month, scan_library, send,
-    sync_month, thumbnail, touch, Access, Change, Synced,
+    ask_access, can_fetch, count_edited, delete, ensure_local, evict, is_month, list_library,
+    scan_library, send, sync_month, thumbnail, touch, Access, Change, Synced,
 };
 
 #[cfg(all(target_os = "macos", feature = "apple-photos"))]
@@ -99,6 +99,13 @@ pub(crate) fn display_name(path: &Path) -> Option<String> {
         is_tag.then(|| format!("{stem}.{ext}"))
     });
     Some(plain.unwrap_or(name))
+}
+
+/// Whether Apple Photos can send this build a picture. Never asks the user.
+#[cfg(not(all(target_os = "macos", feature = "apple-photos")))]
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn can_fetch() -> bool {
+    false
 }
 
 /// What this build says when it meets a stub it can't fill.

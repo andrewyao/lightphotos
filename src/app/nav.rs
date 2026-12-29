@@ -147,6 +147,7 @@ impl App {
             &self.label_filter,
         );
         let eyes = self.eyes_filter_on();
+        let ranks = self.search_ranks();
         let passes = |i: usize| {
             entries.get(i).is_some_and(|p| {
                 filter.is_none_or(|(cmp, value)| {
@@ -155,6 +156,7 @@ impl App {
                     && (labels.is_empty()
                         || folder_store.label(p).is_some_and(|l| labels.contains(&l)))
                     && (!eyes || self.eyes_closed(p))
+                    && ranks.is_none_or(|r| r.contains_key(p))
             })
         };
         let gone = self.bulk_delete.as_ref().map(BulkDelete::gone);
@@ -208,7 +210,8 @@ impl App {
         let times = &self.capture_times;
         let descending = self.sort_order.descending;
         let cells = &mut visible;
-        let in_name_order = self.sort_order == SortOrder::default() && stack_heads.is_empty();
+        let in_name_order =
+            self.sort_order == SortOrder::default() && stack_heads.is_empty() && ranks.is_none();
         match (reorder, self.sort_order.key) {
             (Reorder::Sort, _) if in_name_order => {}
             (Reorder::Keep, _) => {
@@ -224,6 +227,26 @@ impl App {
                     |i| rank.get(&i).or_else(|| rank.get(&head(i))).copied(),
                     false,
                 );
+            }
+            // A search puts its best match first, a stack at its best member.
+            (Reorder::Sort, _) if ranks.is_some() => {
+                let rank = |i: usize| ranks?.get(path(i)?).copied();
+                let mut stacks: HashMap<&GroupId, usize> = HashMap::new();
+                for i in 0..entries.len() {
+                    if let (Slot::Cover { stack, .. } | Slot::Member { stack, .. }, Some(r)) =
+                        (slot(i), rank(i))
+                    {
+                        let best = stacks.entry(stack).or_insert(r);
+                        *best = r.min(*best);
+                    }
+                }
+                let key = |i: usize| match slot(i) {
+                    Slot::Single => rank(i),
+                    Slot::Cover { stack, .. } | Slot::Member { stack, .. } => {
+                        stacks.get(stack).copied()
+                    }
+                };
+                navigation::sort_cells(cells, head, key, false);
             }
             (Reorder::Sort, GridSort::Name) => {
                 navigation::sort_cells(cells, head, Some, descending)

@@ -295,8 +295,8 @@ one:
   every cached and queued Loupe decode and starts a new generation. A result from an older
   generation is dropped. A folder change and the Apple tone curve setting
   call it.
-- Other pools run apart from the queue: `Exporter` and `ScorePool`
-  (`worker_pool.rs`), and `FacePool`.
+- Other pools run apart from the queue: `Exporter`, `ScorePool`,
+  `IndexPool` and `QueryPool` (`worker_pool.rs`), and `FacePool`.
 
 **The Loupe cache tiers.** Each tier is an LRU (`jobs/tier.rs`) with a count
 cap and a byte cap (`jobs/cache_limits.rs`):
@@ -769,8 +769,9 @@ The App Store build has no network access, so it leaves ComfyUI out
 
 ## Vision signals (macOS only)
 
-Machine learning enters the app in two places. On macOS it is Apple's Vision
-framework: four Vision requests run, all of them trained models that ship
+Machine learning enters the app in three places. On native builds the search
+models run through candle (see Search). On macOS it is also Apple's Vision
+framework: five Vision requests run (one of them labels photos, see Search), all of them trained models that ship
 with macOS, and the OS decides whether each runs on the Neural Engine, the
 GPU, or the CPU. Off macOS, and in the browser, one small embedded model finds
 face boxes, described under "Face boxes off macOS" below. Nothing here is
@@ -944,8 +945,9 @@ folders.
 - Native: a directory `<name>.lightphotos`, by default in
   `~/Pictures/LightPhotos/`. It holds `catalog.json`
   (`{"v":1,"folders":[...]}`), `presets.json` (the preset folders, the same
-  shape) and `marks/<fnv1a of the dir>.json`
-  (`{"v":1,"dir":...,"photos":{...}}`), one shard per photo directory. A
+  shape), `marks/<fnv1a of the dir>.json`
+  (`{"v":1,"dir":...,"photos":{...}}`), one shard per photo directory, and
+  `search.sqlite`, the search index (see Search). A
   shard names its directory inside, so a hash collision or a stale shard is
   caught and replaced. A writer thread keeps only the newest bytes per
   file, and exit waits for it.
@@ -981,6 +983,139 @@ catalog on disk holds it, so a launch that cannot create the default loses
 nothing. The browser seeds its first `default` record from the folders it
 already keeps handles for.
 
+## Search (native only)
+
+Search finds photos in two ways.
+
+- **By word** (`search/keyword.rs`), with no download. The words are looked for
+  in the file name and, on macOS, in the labels that Vision gives the photo
+  (`search/labels.rs`).
+- **By meaning** (`search/vector.rs`), after the model download. Each photo has
+  a SigLIP2 image vector, a query has a text vector, and the nearest image
+  vectors are the results.
+
+```mermaid
+flowchart TD
+    user["User picks photos
+Index for Search (app/search.rs)"]
+    ask{"macOS, or model files ready?"}
+    consent["Dialog: download 1535 MB?"]
+    dl["model-download thread
+size and SHA-256 checked
+write_atomic_with"]
+    stale["SearchStore::stale
+labels or vector missing"]
+    pool["IndexPool: up to 2 workers
+low priority, one shared model"]
+    lab["labels::classify
+macOS only, about 6 ms"]
+    enc["ImageEncoder (search/vector.rs)
+model ready only. candle, Metal on macOS, else CPU"]
+    db[("<catalog>/search.sqlite")]
+    user --> ask
+    ask -- no --> consent --> dl --> stale
+    ask -- yes --> stale
+    stale --> pool --> enc --> db
+    pool --> lab --> db
+```
+
+When the user turned Search on, the app also indexes all folders of the catalog
+with no command (`app/auto_index.rs`).
+
+```mermaid
+flowchart LR
+    when["Launch, new catalog or folder list,
+folder opened, focus after 10 min"]
+    walk["Walk: 1 thread (jobs/library.rs)
+drops rows of deleted photos"]
+    back["Backlog
+the open folder first"]
+    may{"Conditions::pause"}
+    pool["IndexPool"]
+    when --> walk -->|"photos with no row, by folder"| back --> may -->|"none"| pool
+    may -->|"wait"| back
+```
+
+- It has two speeds (`Conditions::pace`). After 5 s with no input it uses all
+  workers. While the user moves the pointer or clicks, it does one photo at a
+  time with a 100 ms rest.
+- It waits for 0.5 s after a key, a scroll or a pinch, and while a mouse button
+  is down. It also waits while the app has other work, and on battery
+  (`shell/power.rs`).
+- The workers save their results. Each request names its catalog, so a late
+  result goes to the correct index after a catalog switch.
+- It is not in `batch_running`, because a batch holds the open undo step and
+  the `idle` of `--drive`. `auto_index_wake_at` wakes the frame loop.
+- `Configs` holds what this computer can work out now: labels on macOS, vectors
+  with the model. When the model arrives, the walk runs again, and a photo with
+  labels gets only its vector.
+- `search.lock` in the catalog directory lets one window index at a time.
+- A photo that cannot be read gets a `failure` row. The app tries it again
+  only when its file changes.
+- A photo with no contents on this computer (iCloud Drive, OneDrive) is counted
+  and not read, because a read downloads it.
+- A root that is not mounted keeps its rows.
+- For Apple Photos the walk makes the files of each month, newest first. It
+  never asks for permission.
+- `--drive` indexes only with `--auto-index`.
+
+A search covers the open folder. It is one more filter of the Grid
+(`App::recompute_cells`), and it sets the order.
+
+```mermaid
+flowchart TD
+    q["Search field, or view.filter {search}
+App::run_search"]
+    pool["QueryPool: 1 worker (jobs/query.rs)"]
+    word["keyword::Words
+file names, SearchStore::labels"]
+    mix["ranked: names, then meaning, then labels"]
+    enc["QueryEncoder (search/vector.rs)"]
+    vec["SearchStore::vectors
+this folder, files not changed since"]
+    rank["vector::matches
+best first, near the best, above a floor"]
+    land["App::land_search
+drops the answer of a replaced search"]
+    grid["recompute_cells: filter and order"]
+    q --> pool --> enc --> rank
+    pool --> vec --> rank --> mix --> land --> grid
+    pool --> word --> mix
+```
+
+- Each word of the query must match the file name or a label. Without this rule
+  "two people" returns each photo with a person in it.
+- When a word with a digit finds a file name, only file names are shown.
+- Labels are English in all app languages. Folder names are not searched,
+  because all photos of the open folder share one.
+- The model sees a 256 px square. A photo is squeezed into it, as the model's
+  own preprocessing does. A photo more than 2 times as long as it is wide is
+  split into 3 to 8 squares that overlap. Its vectors are stored end to end in
+  one row, and its best square is its score.
+- `vector::MATCH_MARGIN` and `MATCH_FLOOR` set how many photos a search
+  shows. Both come from measured queries. The comments give the numbers.
+- The query worker keeps the text model while a search is on. The App drops
+  the worker when the search ends or the folder closes.
+- When an indexing run ends, the search on screen runs again.
+- The models download after the user agrees, to
+  `<config dir>/models/<model id>/`. Each file has a pinned revision, size
+  and SHA-256. A file that does not match is deleted.
+- An encoder reads only the tensors of its own tower, one at a time. It does
+  not use a file map, because a file map is `unsafe` in candle.
+- The App Store build has no network entitlement, so it has no search
+  (`app::SEARCH_OFFERED`).
+- An Apple Photos photo whose original is not on this Mac is indexed from the
+  thumbnail that Photos keeps. The download of the original does not make the
+  photo stale.
+- The index is the catalog's, so one file covers every folder in the
+  catalog. A run continues after a folder change.
+- Each row records the model config that made it. A photo is stale when its
+  file changed or no row has the current config.
+- The worker loads the model on its first photo. The App drops the pool
+  when the run ends, and the model memory goes with it.
+- A damaged `search.sqlite` moves aside to `search.sqlite.bad-<secs>`. A new
+  index starts in its place.
+
 ## File index
 
 | File | Pipeline stage | Platform |
@@ -994,6 +1129,16 @@ already keeps handles for.
 | `decode/rawler/mod.rs` | Every rawler call: full RAW decode (`RawDevelop`), RAW metadata, CR3/RAF embedded preview. `probe/` holds `decode_probe` | Linux, Windows, wasm32; never built on macOS |
 | `decode/rawler/raw_preview.rs` | Two-tier RAW preview (`Fast`/`Quality`) used by the Loupe's wasm32 path | Linux, Windows, wasm32 |
 | `renderer/raw_render.rs` | Builds the GPU tonemap pipeline (`shaders/raw_shader.wgsl`) for `PixelFormat::LinearF16` images | all (fed by rawler's RAW develops off macOS, and on macOS with the Apple tone curve off) |
+| `search/models.rs` | Model files: pinned revision, size and SHA-256; the download | Linux, macOS, Windows |
+| `search/keyword.rs` | Matches a query's words with file names and labels | Linux, macOS, Windows |
+| `search/labels.rs` | The labels Vision gives a photo | macOS |
+| `search/vector.rs` | SigLIP2 image and query vectors through candle | Linux, macOS, Windows |
+| `search/store.rs` | The catalog's `search.sqlite` | Linux, macOS, Windows |
+| `jobs/index.rs` | The Index for Search worker | Linux, macOS, Windows |
+| `jobs/library.rs` | The walk that finds the catalog's photos with no index row | Linux, macOS, Windows |
+| `app/auto_index.rs` | Indexing the catalog while the user is not busy | Linux, macOS, Windows |
+| `shell/power.rs` | Whether the computer runs on its battery | Linux, macOS, Windows |
+| `jobs/query.rs` | The search worker: words, query vector, then ranking | Linux, macOS, Windows |
 | `jobs/thumbnail.rs` | Decode-at-size for both the Loupe's screen-fit preview and Grid thumbnails, plus the on-disk `.thumb.jpg` cache in `.lightphotos/` | macOS (ImageIO) + Linux/Windows (`kamadak-exif`/`rawler`); wasm32 keeps the same entry naming through `web/web_thumb_cache.rs` |
 | `decode/image_encode.rs` | JPEG write for export | macOS (ImageIO) / Linux/Windows (`mozjpeg-rs`) |
 | `apple_photos/kit.rs` | Every PhotoKit call | macOS, `apple-photos` feature |

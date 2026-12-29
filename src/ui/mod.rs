@@ -162,6 +162,34 @@ pub enum UiAction {
     /// Score the selection's quality. Read-only on the photos, so no confirm.
     ScoreSelection,
     CancelScoring,
+    /// Index every photo the Grid shows for search.
+    #[cfg(not(target_arch = "wasm32"))]
+    IndexAll,
+    /// Index the selection for search. The first run asks to download the
+    /// model.
+    #[cfg(not(target_arch = "wasm32"))]
+    IndexSelection,
+    /// Search the folder for what this says; empty shows it all again.
+    #[cfg(not(target_arch = "wasm32"))]
+    Search(String),
+    /// Index the photos the search shown could not look at.
+    #[cfg(not(target_arch = "wasm32"))]
+    IndexUnindexed,
+    /// Ask to download the search model.
+    #[cfg(not(target_arch = "wasm32"))]
+    GetSearchModel,
+    /// Settings: have Search at all.
+    #[cfg(not(target_arch = "wasm32"))]
+    SetSearch(bool),
+    /// Settings: index the whole catalog without being asked.
+    #[cfg(not(target_arch = "wasm32"))]
+    SetAutoIndex(bool),
+    /// The answer to the question about Search on screen.
+    #[cfg(not(target_arch = "wasm32"))]
+    AnswerSearchQuestion(bool),
+    /// Stop indexing, or the model download.
+    #[cfg(not(target_arch = "wasm32"))]
+    CancelIndexing,
     SetSort(crate::app::GridSort),
     ReverseSort,
     /// Zoom the Loupe to this many screen pixels per source pixel, about
@@ -495,6 +523,8 @@ mod mask_overlay;
 mod modals;
 mod photo_menu;
 mod presets;
+#[cfg(not(target_arch = "wasm32"))]
+mod search;
 mod tabs;
 pub mod theme;
 /// `pub(crate)` so `app::nav` can walk `ToolbarControl`, the list the toolbar
@@ -597,6 +627,8 @@ fn dialogs(ui: &mut egui::Ui, app: &App, out: &mut FrameOutput) {
     help_modal(ui, app, out);
     settings_modal(ui, app, out);
     copy_settings_modal(ui, app, out);
+    #[cfg(not(target_arch = "wasm32"))]
+    modals::search_question_modal(ui, app, out);
 }
 
 /// The "LightPhotos" wordmark and the catalog picker at the left; Feedback, help,
@@ -851,13 +883,21 @@ fn folder_title_bar(ui: &mut egui::Ui, app: &App, out: &mut FrameOutput) {
                 out.actions.push(UiAction::EnterGrid);
             }
             if app.mode() != ViewMode::Loupe {
-                ui.label(
-                    egui::RichText::new(name)
-                        .size(font_size::px(ui.style(), 18.0))
-                        .strong(),
-                );
+                // The controls take their room first, so a long folder name is
+                // cut short rather than drawn over them.
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     toolbar::slideshow_buttons(ui, app, out);
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if app.search_on() {
+                        search::field(ui, app, out);
+                        search::status(ui, app, out);
+                    }
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        let name = egui::RichText::new(name)
+                            .size(font_size::px(ui.style(), 18.0))
+                            .strong();
+                        ui.add(egui::Label::new(name).truncate());
+                    });
                 });
             } else {
                 loupe_title(ui, app, name, out);

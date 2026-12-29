@@ -6,7 +6,8 @@
 
 use super::*;
 
-use crate::jobs::score::{ScoreJob, ScoreRequest};
+use crate::jobs::photo_job::PhotoJob;
+use crate::jobs::score::ScoreRequest;
 
 impl App {
     /// Score the selection, every photo of a selected group included, or in
@@ -42,7 +43,7 @@ impl App {
             self.apply_sort(SortOrder::default());
         }
         self.score_job
-            .get_or_insert_with(ScoreJob::default)
+            .get_or_insert_with(PhotoJob::default)
             .add(paths);
         self.pump_scoring();
         self.request_redraw();
@@ -106,7 +107,7 @@ impl App {
             }
         }
 
-        if self.score_job.as_ref().is_some_and(ScoreJob::is_finished) {
+        if self.score_job.as_ref().is_some_and(PhotoJob::is_finished) {
             if let Some(job) = self.score_job.take() {
                 let (done, total) = job.progress();
                 let t = crate::i18n::t();
@@ -146,7 +147,7 @@ impl App {
 
     /// `(done, total)` while a run is going.
     pub(crate) fn score_progress(&self) -> Option<(usize, usize)> {
-        self.score_job.as_ref().map(ScoreJob::progress)
+        self.score_job.as_ref().map(PhotoJob::progress)
     }
 
     /// Whether scoring, and every score shown, is on offer: only where a

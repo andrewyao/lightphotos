@@ -26,6 +26,11 @@ pub(super) const EXPORT_REFUSED: &str = "an agent can export only into the folde
 const USER_ONLY: &str = "an agent can't make, open or switch catalogs, save presets, add \
                          preset folders or import GPS tracks; the user does that in the app";
 
+const NO_SEARCH: &str = "search runs only in the desktop app downloaded from lightphotos.app, \
+                         which can download its model";
+
+const SEARCH_OFF: &str = "search is off; the user can turn it on in Settings";
+
 const NO_SCORING: &str = "scoring runs only in the macOS app, which has Apple's Vision \
                           framework";
 
@@ -366,6 +371,14 @@ impl App {
         listing
     }
 
+    /// Why nothing can be searched or indexed, if so.
+    pub(super) fn no_search_reason(&self) -> Option<&'static str> {
+        if !crate::app::SEARCH_OFFERED {
+            return Some(NO_SEARCH);
+        }
+        (!self.search_on()).then_some(SEARCH_OFF)
+    }
+
     /// Why an agent can never run `cmd` here, whatever it names. The
     /// listing an agent gets leaves these commands out.
     fn agent_refusal(&self, cmd: &Command) -> Option<&'static str> {
@@ -379,6 +392,7 @@ impl App {
             #[cfg(target_arch = "wasm32")]
             Command::OpenFolder(_) => Some(BROWSER_PICKS),
             Command::Score(_) if !self.scoring_available() => Some(NO_SCORING),
+            Command::Index(_) => self.no_search_reason(),
             _ => None,
         }
     }
@@ -467,6 +481,7 @@ impl App {
             | Command::Label(_)
             | Command::Rotate(_)
             | Command::Score(_)
+            | Command::Index(_)
             | Command::Develop(_)
             | Command::Reset(_)
             | Command::AutoTone(_)
@@ -630,6 +645,7 @@ mod tests {
         }
         assert!(listed.contains(&"photo.rate"), "{listed:?}");
         assert_eq!(listed.contains(&"photo.score"), app.scoring_available());
+        assert_eq!(listed.contains(&"photo.index"), crate::app::SEARCH_OFFERED);
         for cmd in Command::examples() {
             if listed.contains(&cmd.id()) {
                 continue;
@@ -639,7 +655,7 @@ mod tests {
                 panic!("{id} is left out of the listing but runs");
             };
             assert!(
-                [USER_ONLY, NO_SCORING].contains(&reason.as_str()),
+                [USER_ONLY, NO_SCORING, NO_SEARCH].contains(&reason.as_str()),
                 "{id}: {reason}"
             );
         }

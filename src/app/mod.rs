@@ -452,10 +452,17 @@ pub(crate) struct App {
     /// threads.
     score_pool: Option<crate::jobs::score::ScorePool>,
     /// The photos a "Score photos" run has left. `None` when none is running.
-    score_job: Option<crate::jobs::score::ScoreJob>,
+    score_job: Option<crate::jobs::photo_job::PhotoJob>,
     /// Geotagging from GPX tracks: the run, its prompts and forms.
     #[cfg(not(target_arch = "wasm32"))]
     geotag: geotag::Geotag,
+    /// "Index for Search": the catalog's index, its worker and the model
+    /// download.
+    #[cfg(not(target_arch = "wasm32"))]
+    search: search::Search,
+    /// Indexing the whole catalog while the user is not busy.
+    #[cfg(not(target_arch = "wasm32"))]
+    auto_index: auto_index::AutoIndex,
     /// The export form, its settings and the exports it started.
     exports: export::Exports,
     /// The running version and the newest release known, for the update cue.
@@ -811,6 +818,8 @@ mod accessors;
 mod adjust;
 mod agent;
 pub(crate) mod apple_photos;
+#[cfg(not(target_arch = "wasm32"))]
+mod auto_index;
 mod autotone;
 mod bulk_delete;
 mod bursts;
@@ -863,6 +872,14 @@ mod nav;
 mod optics;
 mod presets;
 mod score;
+mod search;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use auto_index::Input;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use search::SearchQuestion;
+pub(crate) use search::OFFERED as SEARCH_OFFERED;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use search::{models_dir, override_models_dir};
 mod session;
 mod sort;
 mod state;
@@ -889,6 +906,8 @@ mod web_catalog;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use web::browser_is_mac;
 
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use auto_index::Pause as AutoIndexPause;
 #[cfg(all(feature = "hotpath", not(target_arch = "wasm32")))]
 pub(crate) use thumbs::{grid_working_range, load_order, strip_working_range};
 
@@ -974,6 +993,10 @@ impl App {
             score_job: None,
             #[cfg(not(target_arch = "wasm32"))]
             geotag: geotag::Geotag::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            search: search::Search::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            auto_index: auto_index::AutoIndex::default(),
             exports: export::Exports::new(),
             update: {
                 let mut update = crate::update::UpdateState::new();
@@ -1255,6 +1278,7 @@ impl App {
             let start = playlist.entry(start_index).map(Path::to_path_buf);
             self.playlist = Some(playlist);
             self.reset_eyes_filter();
+            self.forget_search();
             self.recompute_visible();
             self.sel = match self.place_of(start_index) {
                 nav::Place::Cell(p) => Some(p),
@@ -1504,6 +1528,7 @@ impl App {
         self.seed_mirrors(&playlist);
         self.playlist = Some(playlist);
         self.reset_eyes_filter();
+        self.forget_search();
         self.recompute_visible();
         self.clear_selection();
         self.set_anchor(&dir, true);
@@ -1854,6 +1879,24 @@ impl App {
                 ui::UiAction::RequestBulk(kind) => self.request_bulk(kind),
                 ui::UiAction::ScoreSelection => self.score_selection(),
                 ui::UiAction::CancelScoring => self.cancel_scoring(),
+                #[cfg(not(target_arch = "wasm32"))]
+                ui::UiAction::IndexAll => self.index_all(),
+                #[cfg(not(target_arch = "wasm32"))]
+                ui::UiAction::IndexSelection => self.index_selection(),
+                #[cfg(not(target_arch = "wasm32"))]
+                ui::UiAction::Search(text) => self.run_search(&text),
+                #[cfg(not(target_arch = "wasm32"))]
+                ui::UiAction::IndexUnindexed => self.index_unindexed(),
+                #[cfg(not(target_arch = "wasm32"))]
+                ui::UiAction::SetAutoIndex(on) => self.set_auto_index(on),
+                #[cfg(not(target_arch = "wasm32"))]
+                ui::UiAction::AnswerSearchQuestion(yes) => self.answer_search_question(yes),
+                #[cfg(not(target_arch = "wasm32"))]
+                ui::UiAction::GetSearchModel => self.ask_for_search_model(),
+                #[cfg(not(target_arch = "wasm32"))]
+                ui::UiAction::SetSearch(on) => self.set_search_on(on),
+                #[cfg(not(target_arch = "wasm32"))]
+                ui::UiAction::CancelIndexing => self.cancel_indexing(),
                 ui::UiAction::SetSort(sort) => self.set_sort(sort),
                 ui::UiAction::ReverseSort => self.reverse_sort(),
                 ui::UiAction::SetZoom(zoom) => self.set_zoom(zoom),

@@ -116,6 +116,14 @@ impl App {
         self.apple_photos.reload = None;
     }
 
+    /// `dir`'s listing changed under the app. Lists it again if it is open.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn apple_photos_month_changed(&mut self, dir: &Path) {
+        if self.playlist.as_ref().is_some_and(|pl| pl.dir() == dir) {
+            self.apple_photos.reload = Some(dir.to_path_buf());
+        }
+    }
+
     /// Take what the background work finished and start the downloads the
     /// Loupe asked for. Returns whether any is still running.
     pub(crate) fn poll_apple_photos(&mut self) -> bool {
