@@ -643,6 +643,11 @@ pub static EN: Strings = Strings {
     },
 
 
+    photos_delete_tip: "Delete selected photos from Apple Photos (Delete)",
+    photos_delete_n: |n| format!("Delete {n} Photos"),
+    photos_deleting: |done, total| format!("Deleting {done}/{total} from Apple Photos\u{2026}"),
+    photos_deleted: |n| format!("Moved {n} photo(s) to Recently Deleted in Apple Photos"),
+    photos_deleted_partial: |n, total, e| format!("Deleted {n}/{total} from Apple Photos. Last error: {e}"),
     deleting: if WEB {
         |done, total| format!("Deleting {done}/{total}\u{2026}")
     } else {
@@ -1060,6 +1065,7 @@ pub static EN: Strings = Strings {
         rotate_left: "Rotate Left",
         rotate_right: "Rotate Right",
         move_to_trash: "Move to Trash",
+        delete_from_photos: "Delete Photos",
         group_selected: "Stack",
         group_bursts: "Auto Stack by Capture Time",
         ungroup: "Unstack",

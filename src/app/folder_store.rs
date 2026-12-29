@@ -954,6 +954,12 @@ impl App {
         self.request_redraw();
     }
 
+    /// Whether Delete here deletes from Apple Photos, which has no Trash:
+    /// macOS asks the user itself, each time, so the app does not.
+    pub(crate) fn deletes_from_photos(&self) -> bool {
+        self.send_to_photos_offered()
+    }
+
     pub(crate) fn delete_available(&self) -> bool {
         !self.bulk_delete_running() && self.folder_store_load.pending.is_none()
     }
@@ -962,7 +968,8 @@ impl App {
         self.action_count() > 0
     }
 
-    /// Opens the confirm modal for `kind` when something is selected.
+    /// Opens the confirm modal for `kind` when something is selected. A delete
+    /// from Apple Photos starts at once, because macOS asks.
     pub(super) fn request_bulk(&mut self, kind: ui::BulkKind) {
         if kind == ui::BulkKind::Delete && !self.delete_available() {
             return;
@@ -975,7 +982,9 @@ impl App {
             ui::BulkKind::AutoToneAll => !self.visible.is_empty(),
             _ => self.bulk_available(),
         };
-        if available {
+        if available && kind == ui::BulkKind::Delete && self.deletes_from_photos() {
+            self.delete_selection();
+        } else if available {
             self.pending_confirm = Some(PendingConfirm::Bulk(kind));
             self.request_redraw();
         }

@@ -627,6 +627,11 @@ pub static KO: Strings = Strings {
     },
 
 
+    photos_delete_tip: "선택한 사진을 Apple 사진에서 삭제 (Delete)",
+    photos_delete_n: |n| format!("사진 {n}장 삭제"),
+    photos_deleting: |done, total| format!("Apple 사진에서 삭제 중 {done}/{total}\u{2026}"),
+    photos_deleted: |n| format!("사진 {n}장을 Apple 사진의 최근 삭제된 항목으로 이동했어요"),
+    photos_deleted_partial: |n, total, e| format!("Apple 사진에서 {n}/{total}장 삭제 \u{2014} 마지막 오류: {e}"),
     deleting: if WEB {
         |done, total| format!("삭제 중 {done}/{total}\u{2026}")
     } else {
@@ -1035,6 +1040,7 @@ pub static KO: Strings = Strings {
         rotate_left: "왼쪽으로 회전",
         rotate_right: "오른쪽으로 회전",
         move_to_trash: "휴지통으로 이동",
+        delete_from_photos: "사진 삭제",
         group_selected: "스택",
         group_bursts: "촬영 시간으로 자동 스택",
         ungroup: "스택 해제",

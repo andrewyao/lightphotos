@@ -637,6 +637,11 @@ pub static JA: Strings = Strings {
     },
 
 
+    photos_delete_tip: "選択した写真をApple写真から削除 (Delete)",
+    photos_delete_n: |n| format!("{n}枚の写真を削除"),
+    photos_deleting: |done, total| format!("Apple写真から {done}/{total} を削除しています\u{2026}"),
+    photos_deleted: |n| format!("{n}枚の写真をApple写真の「最近削除した項目」に移動しました"),
+    photos_deleted_partial: |n, total, e| format!("Apple写真から{n}/{total}枚を削除しました \u{2014} 最後のエラー：{e}"),
     deleting: if WEB {
         |done, total| format!("{done}/{total} を削除しています\u{2026}")
     } else {
@@ -1051,6 +1056,7 @@ pub static JA: Strings = Strings {
         rotate_left: "左に回転",
         rotate_right: "右に回転",
         move_to_trash: "ゴミ箱に入れる",
+        delete_from_photos: "写真を削除",
         group_selected: "スタック",
         group_bursts: "撮影日時で自動スタック",
         ungroup: "スタックを解除",

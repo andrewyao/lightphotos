@@ -941,8 +941,7 @@ impl App {
     }
 
     /// Pick only `path`, a member the pane shows other than the
-    /// representative, and open the confirm for trashing it, from its
-    /// tile's Delete.
+    /// representative, and ask to delete it, from its tile's Delete.
     pub(super) fn request_delete_member(&mut self, path: PathBuf) {
         if !self.pickable().is_some_and(|m| m.contains(&path)) {
             return;
@@ -955,9 +954,14 @@ impl App {
     }
 
     /// Open the confirm for trashing the picks, when there are any and no
-    /// other delete is running.
+    /// other delete is running. Apple Photos' go at once: macOS asks.
     pub(super) fn request_delete_picks(&mut self) {
-        if self.delete_available() && !self.group_picks().is_empty() {
+        if !self.delete_available() || self.group_picks().is_empty() {
+            return;
+        }
+        if self.deletes_from_photos() {
+            self.delete_group_picks();
+        } else {
             self.pending_confirm = Some(PendingConfirm::DeletePicks);
             self.request_redraw();
         }

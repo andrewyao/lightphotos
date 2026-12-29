@@ -500,6 +500,9 @@ flowchart LR
   back if the photo comes back.
 - LightPhotos changes the library only through Send to Apple Photos and through
   delete. No `Command` does either, so an agent cannot.
+- Delete shows no dialog of the app (`App::deletes_from_photos`). macOS asks
+  the user each time, and the photos go to Recently Deleted, not to the Trash.
+  Delete Stack keeps its dialog, because that also offers Unstack.
 
 ### Memory budget
 
