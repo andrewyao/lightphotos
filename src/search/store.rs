@@ -68,7 +68,7 @@ impl From<rusqlite::Error> for StoreError {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ConfigId(i64);
 
-/// A photo and its unit vector.
+/// A photo and its unit vector, or a wide photo's several, end to end.
 pub type PhotoVector = (PathBuf, Vec<f32>);
 
 pub struct SearchStore {
@@ -296,6 +296,11 @@ impl SearchStore {
             "DELETE FROM failure WHERE photo_id = ?1 AND config_id = ?2",
             params![id, config.0],
         )?;
+        // A search reads one config, so an older one's vector is dead weight.
+        tx.execute(
+            "DELETE FROM embedding WHERE photo_id = ?1 AND config_id <> ?2",
+            params![id, config.0],
+        )?;
         tx.execute(
             "INSERT OR REPLACE INTO embedding (photo_id, config_id, vec) VALUES (?1, ?2, ?3)",
             params![id, config.0, blob],
@@ -422,8 +427,8 @@ impl SearchStore {
 
     /// The vectors under `config` of those `photos` whose file is as it was
     /// when it was indexed, by the fingerprint `key` gives, then the photos
-    /// with none. A row whose blob isn't `dim` floats counts as none: it can
-    /// only come from a damaged file.
+    /// with none. A row whose blob isn't vectors of `dim` floats counts as none:
+    /// it can only come from a damaged file.
     pub fn vectors(
         &self,
         photos: &[PathBuf],
@@ -446,7 +451,9 @@ impl SearchStore {
             };
             match row {
                 Some((stored, blob))
-                    if blob.len() == dim.saturating_mul(4) && key(photo) == Some(stored) =>
+                    if !blob.is_empty()
+                        && blob.len().is_multiple_of(dim.saturating_mul(4))
+                        && key(photo) == Some(stored) =>
                 {
                     let vec = blob
                         .as_chunks::<4>()

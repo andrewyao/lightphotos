@@ -206,13 +206,18 @@ impl ImageEncoder {
         })
     }
 
-    /// The image's unit vector.
+    /// The image's unit vector. A wide image gets one for each of its
+    /// squares, end to end.
     pub fn embed(&self, img: &Rgba8) -> Result<Vec<f32>, VectorError> {
-        let chw = fill_square(img, self.size).ok_or(VectorError::BadImage)?;
-        let input =
-            Tensor::from_vec(chw, (1, 3, self.size, self.size), &self.device).map_err(model_err)?;
-        let out = self.model.forward(&input).map_err(model_err)?;
-        unit(&out, self.dim)
+        let mut vecs = Vec::new();
+        for view in views(img.width, img.height) {
+            let chw = fill_square(img, view, self.size).ok_or(VectorError::BadImage)?;
+            let input = Tensor::from_vec(chw, (1, 3, self.size, self.size), &self.device)
+                .map_err(model_err)?;
+            let out = self.model.forward(&input).map_err(model_err)?;
+            vecs.extend(unit(&out, self.dim)?);
+        }
+        Ok(vecs)
     }
 }
 
@@ -277,15 +282,28 @@ const MATCH_MARGIN: f32 = 0.044;
 /// shows comes back empty rather than with the least wrong photos. On 23
 /// photos the best score was at most 0.068 for each of 13 queries nothing
 /// there showed, and at least 0.092 for each of 10 something did.
+/// Those were seen as center crops. Squeezed whole, 298 photos from 1.2:1 to
+/// 2:1 gave the same precision and recall at this floor, within 0.002.
 const MATCH_FLOOR: f32 = 0.08;
 
-/// The photos that match `query`, best first. Every vector is unit length,
-/// so the dot product is the cosine. One of another length matches nothing.
+/// The highest cosine of `query` with a photo's vectors. Every vector is unit
+/// length, so the dot product is the cosine. `None` when they are of another
+/// length.
+fn best(photo: &[f32], query: &[f32]) -> Option<f32> {
+    if query.is_empty() || !photo.len().is_multiple_of(query.len()) {
+        return None;
+    }
+    photo
+        .chunks_exact(query.len())
+        .map(|v| query.iter().zip(v).map(|(a, b)| a * b).sum())
+        .reduce(f32::max)
+}
+
+/// The photos that match `query`, best first.
 pub fn matches(query: &[f32], photos: &[PhotoVector]) -> Vec<PathBuf> {
     let mut scored: Vec<(f32, &PathBuf)> = photos
         .iter()
-        .filter(|(_, v)| v.len() == query.len())
-        .map(|(p, v)| (query.iter().zip(v).map(|(a, b)| a * b).sum(), p))
+        .filter_map(|(p, v)| Some((best(v, query)?, p)))
         .filter(|(score, _): &(f32, _)| *score >= MATCH_FLOOR)
         .collect();
     scored.sort_by(|a, b| b.0.total_cmp(&a.0));
@@ -306,30 +324,100 @@ fn padded(ids: &[u32], len: usize, pad: u32) -> Vec<u32> {
     out
 }
 
-/// The image scaled so its short side is `size`, cropped to the centered
-/// `size` square, as planar RGB in `[-1, 1]`: the model's input. Each output
-/// pixel averages the source pixels under it, so a large image doesn't alias.
+/// How the model is shown a photo, for the index's config: a change here
+/// makes every stored vector stale.
+pub const VIEWS: &str = "squeezed to 256 px, squares over 2:1";
+/// A photo with one side more than this many times the other is wide: it is
+/// split, since squeezing it into one square would distort it too much. 16:9
+/// is not wide.
+const WIDE: f64 = 2.0;
+/// The most squares a wide photo is split into. A longer one gets the same
+/// number, each squeezed.
+const MAX_SQUARES: usize = 8;
+
+/// The part of a photo the model sees at once, in pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct View {
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+}
+
+/// How many squares a photo is split into, or `None` when it isn't wide.
+fn squares(width: u32, height: u32) -> Option<usize> {
+    let (long, short) = (width.max(height), width.min(height));
+    let ratio = f64::from(long) / f64::from(short.max(1));
+    // One more than fit side by side, so they overlap and what one cuts in
+    // two is whole in the next.
+    (ratio > WIDE).then(|| (ratio as usize).saturating_add(1).min(MAX_SQUARES))
+}
+
+/// The long side to decode a wide photo at, so that each of its squares has
+/// the pixels the model takes. `None` when it isn't wide.
+pub fn wide_decode_px(width: u32, height: u32) -> Option<u32> {
+    squares(width, height).map(|n| n as u32 * 256)
+}
+
+/// The whole photo, or a wide one's squares from end to end.
+fn views(width: u32, height: u32) -> Vec<View> {
+    let (w, h) = (f64::from(width), f64::from(height));
+    let whole = View {
+        x: 0.0,
+        y: 0.0,
+        w,
+        h,
+    };
+    let Some(n) = squares(width, height) else {
+        return vec![whole];
+    };
+    let long = w.max(h);
+    let side = w.min(h).max(long / n as f64);
+    let step = (long - side) / (n - 1) as f64;
+    (0..n)
+        .map(|i| {
+            let at = i as f64 * step;
+            if w > h {
+                View {
+                    x: at,
+                    w: side,
+                    ..whole
+                }
+            } else {
+                View {
+                    y: at,
+                    h: side,
+                    ..whole
+                }
+            }
+        })
+        .collect()
+}
+
+/// `view` squeezed into a `size` square, as planar RGB in `[-1, 1]`: the
+/// model's input, as SigLIP2's own preprocessing makes it. Each output pixel
+/// averages the source pixels under it, so a large image doesn't alias.
 /// `None` when the image is empty or its pixels don't fit its size.
-fn fill_square(img: &Rgba8, size: usize) -> Option<Vec<f32>> {
+fn fill_square(img: &Rgba8, view: View, size: usize) -> Option<Vec<f32>> {
     let (w, h) = (img.width as usize, img.height as usize);
     if w == 0 || h == 0 || size == 0 || img.pixels.len() < w.checked_mul(h)?.checked_mul(4)? {
         return None;
     }
-    // Source pixels per output pixel, and the crop's top-left corner.
-    let scale = w.min(h) as f64 / size as f64;
-    let x0 = (w as f64 - size as f64 * scale) / 2.0;
-    let y0 = (h as f64 - size as f64 * scale) / 2.0;
-    let span = |start: f64, limit: usize| -> (usize, usize) {
-        let lo = (start.floor().max(0.0) as usize).min(limit - 1);
-        let hi = ((start + scale).ceil() as usize).clamp(lo + 1, limit);
+    // The source pixels under output pixel `i` of a side that starts at
+    // `start` and is `len` long.
+    let span = |i: usize, start: f64, len: f64, limit: usize| -> (usize, usize) {
+        let scale = len / size as f64;
+        let from = start + i as f64 * scale;
+        let lo = (from.floor().max(0.0) as usize).min(limit - 1);
+        let hi = ((from + scale).ceil() as usize).clamp(lo + 1, limit);
         (lo, hi)
     };
     let plane = size * size;
     let mut out = vec![0f32; 3 * plane];
     for oy in 0..size {
-        let (sy, ey) = span(y0 + oy as f64 * scale, h);
+        let (sy, ey) = span(oy, view.y, view.h, h);
         for ox in 0..size {
-            let (sx, ex) = span(x0 + ox as f64 * scale, w);
+            let (sx, ex) = span(ox, view.x, view.w, w);
             let mut sum = [0u32; 3];
             for y in sy..ey {
                 for x in sx..ex {
@@ -363,24 +451,70 @@ mod tests {
         px
     }
 
+    fn squeezed(img: &Rgba8, size: usize) -> Option<Vec<f32>> {
+        fill_square(img, views(img.width, img.height)[0], size)
+    }
+
     #[test]
-    fn a_wide_image_keeps_its_center_and_maps_to_minus_one_one() {
-        // Black left quarter, white middle half, black right quarter.
-        let px = rgba(8, 4, |x, _| {
-            if (2..6).contains(&x) {
-                [255; 3]
-            } else {
+    fn a_rectangular_photo_is_seen_to_its_edges() {
+        // 3:2, with only the leftmost and rightmost sixths white.
+        let px = rgba(12, 8, |x, _| {
+            if (2..10).contains(&x) {
                 [0; 3]
+            } else {
+                [255; 3]
             }
         });
         let img = Rgba8 {
-            width: 8,
-            height: 4,
+            width: 12,
+            height: 8,
             pixels: &px,
         };
-        let chw = fill_square(&img, 2).unwrap();
-        assert_eq!(chw.len(), 3 * 4);
-        assert!(chw.iter().all(|&v| (v - 1.0).abs() < 1e-6), "{chw:?}");
+        assert_eq!(views(12, 8).len(), 1);
+        let row = &squeezed(&img, 6).unwrap()[..6];
+        assert_eq!(row, [1.0, -1.0, -1.0, -1.0, -1.0, 1.0]);
+    }
+
+    #[test]
+    fn only_a_wide_photo_is_split_and_its_squares_cover_it() {
+        for (w, h) in [(300, 200), (1920, 1080), (1080, 1920), (400, 200), (1, 1)] {
+            assert_eq!(views(w, h).len(), 1, "{w}x{h}");
+            assert_eq!(wide_decode_px(w, h), None);
+        }
+        for (w, h, n) in [(500, 200, 3), (600, 200, 4), (1600, 200, 8), (9000, 200, 8)] {
+            let across = views(w, h);
+            assert_eq!(across.len(), n, "{w}x{h}");
+            assert_eq!(across[0].x, 0.0);
+            for pair in across.windows(2) {
+                assert!(
+                    pair[1].x <= pair[0].x + pair[0].w + 1e-6,
+                    "a gap in {w}x{h}"
+                );
+            }
+            let last = across[n - 1];
+            assert!((last.x + last.w - f64::from(w)).abs() < 1e-6);
+            let down = views(h, w);
+            assert_eq!(
+                (down.len(), down[n - 1].y, down[n - 1].h),
+                (n, last.x, last.w)
+            );
+        }
+        assert_eq!(views(u32::MAX, 1).len(), MAX_SQUARES);
+        assert_eq!(views(0, 0).len(), 1);
+    }
+
+    #[test]
+    fn a_wide_photo_matches_by_its_best_square() {
+        let photos = [
+            at("plain", 0.12),
+            (
+                PathBuf::from("wide"),
+                vec![0.01, 1.0, 0.15, 0.98, 0.02, 1.0],
+            ),
+            (PathBuf::from("cut short"), vec![0.15, 0.98, 0.15]),
+        ];
+        assert_eq!(names(matches(&[1.0, 0.0], &photos)), ["wide", "plain"]);
+        assert!(matches(&[], &photos).is_empty());
     }
 
     #[test]
@@ -391,7 +525,7 @@ mod tests {
             height: 2,
             pixels: &px,
         };
-        let chw = fill_square(&img, 2).unwrap();
+        let chw = squeezed(&img, 2).unwrap();
         assert_eq!(chw[..4], [1.0; 4]);
         assert_eq!(chw[4..], [-1.0; 8]);
     }
@@ -399,7 +533,7 @@ mod tests {
     #[test]
     fn a_short_or_empty_buffer_is_refused() {
         let px = vec![0u8; 15];
-        assert!(fill_square(
+        assert!(squeezed(
             &Rgba8 {
                 width: 2,
                 height: 2,
@@ -408,7 +542,7 @@ mod tests {
             4
         )
         .is_none());
-        assert!(fill_square(
+        assert!(squeezed(
             &Rgba8 {
                 width: 0,
                 height: 2,
@@ -422,13 +556,13 @@ mod tests {
             height: u32::MAX,
             pixels: &[],
         };
-        assert!(fill_square(&huge, 4).is_none());
+        assert!(squeezed(&huge, 4).is_none());
     }
 
     #[test]
     fn a_small_image_is_scaled_up_without_reading_past_its_edge() {
         let px = rgba(3, 1, |x, _| [x as u8 * 100; 3]);
-        let chw = fill_square(
+        let chw = squeezed(
             &Rgba8 {
                 width: 3,
                 height: 1,
@@ -558,5 +692,25 @@ mod tests {
         };
         assert!(dot("a red square") > dot("a dog playing in the grass"));
         assert_eq!(dot("A Red SQUARE"), dot("a red square"));
+
+        // A red square at the far end of a panorama is found by its square.
+        let px = rgba(1280, 256, |x, _| {
+            if x < 1024 {
+                [30, 60, 160]
+            } else {
+                [220, 20, 20]
+            }
+        });
+        let wide = images
+            .embed(&Rgba8 {
+                width: 1280,
+                height: 256,
+                pixels: &px,
+            })
+            .unwrap();
+        let t = queries.embed("a red square").unwrap();
+        assert_eq!(wide.len(), 6 * t.len());
+        let near: f32 = wide[..t.len()].iter().zip(&t).map(|(a, b)| a * b).sum();
+        assert!(best(&wide, &t).unwrap() > near);
     }
 }

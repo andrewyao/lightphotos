@@ -1082,6 +1082,10 @@ drops the answer of a replaced search"]
 - When a word with a digit finds a file name, only file names are shown.
 - Labels are English in all app languages. Folder names are not searched,
   because all photos of the open folder share one.
+- The model sees a 256 px square. A photo is squeezed into it, as the model's
+  own preprocessing does. A photo more than 2 times as long as it is wide is
+  split into 3 to 8 squares that overlap. Its vectors are stored end to end in
+  one row, and its best square is its score.
 - `vector::MATCH_MARGIN` and `MATCH_FLOOR` set how many photos a search
   shows. Both come from measured queries. The comments give the numbers.
 - The query worker keeps the text model while a search is on. The App drops

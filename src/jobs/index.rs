@@ -12,18 +12,19 @@
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use crate::decode::image_decode::DecodedImage;
 use crate::search::keyword::Label;
 use crate::search::models::SIGLIP2;
 use crate::search::store::{ConfigId, SearchStore, StoreError};
-use crate::search::vector::{ImageEncoder, Rgba8, VectorError};
+use crate::search::vector::{wide_decode_px, ImageEncoder, Rgba8, VectorError, VIEWS};
 use crate::worker_pool::WorkerPool;
 
 /// Whether this system can label photos, so that they are found by word with
 /// no model downloaded.
 pub const LABELS_OFFERED: bool = cfg!(target_os = "macos");
 
-/// The decode size. The model sees 256 px, and a preview twice that leaves
-/// room for its crop without decoding more than it needs.
+/// The decode size. The model sees 256 px, and a preview twice that keeps the
+/// short side near it. A wide photo is decoded again, larger, for the model.
 const DECODE_PX: u32 = 512;
 
 /// What to work out for a photo.
@@ -102,9 +103,8 @@ impl IndexPool {
                 Ok(photo) => photo,
                 Err(e) => return Ok(Indexed::failed(req.wants, &e)),
             };
-            let photo = photo.view();
             Ok(Indexed {
-                labels: req.wants.labels.then(|| label_photo(&photo)),
+                labels: req.wants.labels.then(|| label_photo(&photo.view())),
                 vector: req.wants.vector.then(|| {
                     let mut slot = encoder
                         .lock()
@@ -113,7 +113,8 @@ impl IndexPool {
                         Some(encoder) => encoder,
                         None => slot.insert(ImageEncoder::load(&model_dir).map_err(model)?),
                     };
-                    embed_photo(encoder, &photo)
+                    let wide = read_wide(&req.path, &photo);
+                    embed_photo(encoder, &wide.as_ref().unwrap_or(&photo).view())
                 }),
             })
         };
@@ -170,7 +171,8 @@ pub struct Configs {
 impl Configs {
     /// `model` is whether the search model is downloaded.
     pub fn open(store: &SearchStore, model: bool) -> Result<Self, StoreError> {
-        let vector = model.then(|| store.config("vector", SIGLIP2.repo, SIGLIP2.revision));
+        let params = format!("{}, {VIEWS}", SIGLIP2.revision);
+        let vector = model.then(|| store.config("vector", SIGLIP2.repo, &params));
         Ok(Self {
             labels: labels_config(store)?,
             vector: vector.transpose()?,
@@ -235,7 +237,7 @@ impl Photo {
 fn read_photo(path: &Path) -> Result<Photo, IndexError> {
     // A photo that makes the decoder panic will do so again, while a panic in
     // the model says nothing of the photo.
-    let decoded = std::panic::catch_unwind(|| preview(path))
+    let decoded = std::panic::catch_unwind(|| preview(path, DECODE_PX))
         .unwrap_or_else(|_| Err("reading the photo panicked".into()));
     let img = decoded.map_err(|e| {
         if crate::apple_photos::is_stub(path) || !path.exists() {
@@ -247,11 +249,27 @@ fn read_photo(path: &Path) -> Result<Photo, IndexError> {
     if img.width == 0 || img.height == 0 {
         return Err(IndexError::Photo("the photo is empty".into()));
     }
-    Ok(Photo {
+    Ok(photo_of(&img))
+}
+
+fn photo_of(img: &DecodedImage) -> Photo {
+    Photo {
         width: img.width,
         height: img.height,
-        pixels: crate::develop::image_ops::to_srgb8(&img).into(),
-    })
+        pixels: crate::develop::image_ops::to_srgb8(img).into(),
+    }
+}
+
+/// A wide photo with enough pixels for each square the model sees. `None`
+/// when `small`, its first decode, will do, or no better one can be had.
+fn read_wide(path: &Path, small: &Photo) -> Option<Photo> {
+    let px = wide_decode_px(small.width, small.height)?;
+    // One under the size asked for already has every pixel of the file.
+    if small.width.max(small.height) < DECODE_PX {
+        return None;
+    }
+    let img = std::panic::catch_unwind(|| preview(path, px)).ok()?.ok()?;
+    (img.width.max(img.height) > small.width.max(small.height)).then(|| photo_of(&img))
 }
 
 fn embed_photo(encoder: &ImageEncoder, photo: &Rgba8) -> Result<Vec<f32>, IndexError> {
@@ -278,26 +296,26 @@ fn model(e: VectorError) -> IndexError {
 /// Photos' own thumbnail of a photo whose original isn't here, so indexing a
 /// library doesn't download it.
 #[cfg(all(target_os = "macos", feature = "apple-photos"))]
-fn preview(path: &Path) -> Result<crate::decode::image_decode::DecodedImage, String> {
+fn preview(path: &Path, px: u32) -> Result<DecodedImage, String> {
     if crate::apple_photos::is_stub(path) {
-        return crate::apple_photos::thumbnail(path, DECODE_PX);
+        return crate::apple_photos::thumbnail(path, px);
     }
-    decode_preview(path)
+    decode_preview(path, px)
 }
 
 #[cfg(not(all(target_os = "macos", feature = "apple-photos")))]
-fn preview(path: &Path) -> Result<crate::decode::image_decode::DecodedImage, String> {
+fn preview(path: &Path, px: u32) -> Result<DecodedImage, String> {
     // Says why a stub can't be read in a build without Apple Photos.
     crate::apple_photos::ensure_local(path)?;
-    decode_preview(path)
+    decode_preview(path, px)
 }
 
-fn decode_preview(path: &Path) -> Result<crate::decode::image_decode::DecodedImage, String> {
+fn decode_preview(path: &Path, px: u32) -> Result<DecodedImage, String> {
     use crate::jobs::thumbnail::{decode_at_size, EmbeddedPreview};
-    let img = decode_at_size(path, DECODE_PX, EmbeddedPreview::UseIfPresent)?;
+    let img = decode_at_size(path, px, EmbeddedPreview::UseIfPresent)?;
     // A JPEG's EXIF thumbnail is too small to see what is in it.
-    if img.width.min(img.height) < DECODE_PX / 4 {
-        return decode_at_size(path, DECODE_PX, EmbeddedPreview::Never);
+    if img.width.min(img.height) < DECODE_PX / 4 || img.width.max(img.height) < px / 2 {
+        return decode_at_size(path, px, EmbeddedPreview::Never);
     }
     Ok(img)
 }
