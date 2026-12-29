@@ -1916,9 +1916,9 @@ impl App {
                 #[cfg(not(target_arch = "wasm32"))]
                 ui::UiAction::IndexSelection => self.index_selection(),
                 #[cfg(not(target_arch = "wasm32"))]
-                ui::UiAction::Search(text) => self.search_from_field(&text),
+                ui::UiAction::Search(text) => self.run_search(&text),
                 #[cfg(not(target_arch = "wasm32"))]
-                ui::UiAction::SetSearchScope(scope) => self.set_search_scope(scope),
+                ui::UiAction::SearchCatalog(text) => self.search_catalog(&text),
                 #[cfg(not(target_arch = "wasm32"))]
                 ui::UiAction::GoToFolder => self.go_to_folder(),
                 #[cfg(not(target_arch = "wasm32"))]

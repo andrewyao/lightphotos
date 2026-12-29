@@ -1064,9 +1064,9 @@ the ranking, and differ in how the answer lands.
 
 ```mermaid
 flowchart TD
-    cat["Search field: App::search_catalog
+    cat["Header's field: App::search_catalog
 Scope::Roots"]
-    fol["Search field on This Folder,
+    fol["Folder's field,
 or view.filter {search}: App::run_search
 Scope::Photos"]
     list["library::list_photos

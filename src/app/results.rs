@@ -160,11 +160,6 @@ impl App {
         });
     }
 
-    /// The folder the page came from is there to go back to.
-    pub(crate) fn has_folder_behind(&self) -> bool {
-        self.open_dir().is_some() || self.results.as_ref().is_some_and(|p| p.back.is_some())
-    }
-
     fn return_to(&mut self, back: Return) {
         self.reveal_folder(&back.dir);
         self.open_folder(back.dir.clone());
@@ -420,20 +415,57 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn a_search_from_the_loupe_opens_the_page_and_an_empty_one_leaves_it() {
+        let mut two = Two::new("results-loupe");
+        two.app.set_search_on(true);
+        two.app.answer_search_question(false);
+        two.app.select_single(1);
+        two.app.enter_loupe();
+        two.app.search_catalog("a cat");
+        assert_eq!(two.app.mode(), ViewMode::Grid);
+        assert_eq!(two.app.search_text_in(SearchScope::Catalog), Some("a cat"));
+        assert_eq!(two.app.search_text_in(SearchScope::Folder), None);
+        let b = two.b[0].clone();
+        two.search(&[&b]);
+        two.app.select_single(0);
+        two.app.enter_loupe();
+        two.app.search_catalog("");
+        wait_for_folder_store(&mut two.app);
+        assert_eq!(two.app.selected_path().as_ref(), Some(&two.a[1]));
+    }
+
+    #[test]
+    fn emptying_the_catalog_field_leaves_a_folders_search_alone() {
+        let mut two = Two::new("results-two-fields");
+        two.app.pretend_search_of("a dog", SearchScope::Folder);
+        two.app.search_catalog("");
+        assert_eq!(two.app.search_text_in(SearchScope::Folder), Some("a dog"));
+    }
+
+    #[test]
+    fn searching_the_catalog_while_search_is_off_asks_to_turn_it_on() {
+        let mut two = Two::new("results-off");
+        two.app.set_search_on(false);
+        two.app.search_catalog("a cat");
+        assert!(matches!(
+            two.app.search_question(),
+            Some(crate::app::SearchQuestion::TurnOn)
+        ));
+        assert_eq!(two.app.search_text(), None);
+    }
+
+    #[test]
     fn a_search_from_the_home_page_goes_back_to_it() {
         let mut two = Two::new("results-from-home");
         two.app.close_folder();
-        assert_eq!(two.app.search_scope(), SearchScope::Catalog);
-        two.app.set_search_on(true);
         let home = settled_at(&mut two.app, egui::vec2(1200.0, 800.0));
         assert!(
-            home.has(crate::i18n::t().search_photos),
+            home.has(crate::i18n::t().search_all_folders),
             "the field is there"
         );
         let b = two.b[0].clone();
         two.search(&[&b]);
         assert_eq!(visible_names(&two.app), ["0.jpg"]);
-        assert!(!two.app.has_folder_behind());
         two.app.handle_key(KeyCode::Escape);
         assert!(two.app.playlist.is_none());
     }

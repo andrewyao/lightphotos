@@ -7,8 +7,8 @@
 //! folder change. Without the model a search is by word: file names, and on
 //! macOS the labels the system gives a photo.
 //!
-//! A search of the catalog, which the search field runs, opens a page of its
-//! own (`results`). A search of the open folder narrows and orders the Grid
+//! A search of the catalog, from the header's field, opens a page of its own
+//! (`results`). A search of the open folder narrows and orders the Grid
 //! like its other filters, and ends with the folder.
 
 use super::*;
@@ -72,10 +72,9 @@ mod native {
         DownloadModel,
     }
 
-    /// Where the search field looks.
-    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    /// Where a search looks. Each has its own field.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub(crate) enum SearchScope {
-        #[default]
         Catalog,
         Folder,
     }
@@ -94,7 +93,6 @@ mod native {
         job: Option<PhotoJob>,
         download: Option<Download>,
         asking: Option<Asking>,
-        scope: SearchScope,
         query: Option<Query>,
         /// Holds the text model, so it lives only while a search is on.
         query_pool: Option<QueryPool>,
@@ -561,38 +559,21 @@ mod native {
         }
 
         /// Show the catalog's photos that match `text`, on a page of their
-        /// own. Empty text leaves the page.
+        /// own, from any screen. Empty text leaves the page. While Search is
+        /// off it asks to turn it on.
         pub(crate) fn search_catalog(&mut self, text: &str) {
-            if !self.catalog.folders().is_empty() {
+            if text.trim().is_empty() {
+                if self.search_text_in(SearchScope::Catalog).is_some() {
+                    self.enter_grid();
+                    self.clear_search();
+                }
+            } else if !self.search_on() {
+                self.search.asking = Some(Asking::TurnOn);
+                self.request_redraw();
+            } else if !self.catalog.folders().is_empty() {
+                self.enter_grid();
                 self.search(text, SearchScope::Catalog);
             }
-        }
-
-        /// Search where the field's switch says.
-        pub(crate) fn search_from_field(&mut self, text: &str) {
-            match self.search_scope() {
-                SearchScope::Catalog => self.search_catalog(text),
-                SearchScope::Folder => self.run_search(text),
-            }
-        }
-
-        /// Where the field looks. With no folder to look in, the catalog.
-        pub(crate) fn search_scope(&self) -> SearchScope {
-            if self.has_folder_behind() {
-                self.search.scope
-            } else {
-                SearchScope::Catalog
-            }
-        }
-
-        /// Point the field at the catalog or the open folder, and look there
-        /// for what is searched for now.
-        pub(crate) fn set_search_scope(&mut self, scope: SearchScope) {
-            self.search.scope = scope;
-            if let Some(text) = self.search_text().map(str::to_string) {
-                self.search_from_field(&text);
-            }
-            self.request_redraw();
         }
 
         fn search(&mut self, text: &str, scope: SearchScope) {
@@ -738,6 +719,12 @@ mod native {
         /// The query typed last, while its search is on.
         pub(crate) fn search_text(&self) -> Option<&str> {
             self.search.query.as_ref().map(|q| q.text.as_str())
+        }
+
+        /// The query typed last, while a search of `scope` is on.
+        pub(crate) fn search_text_in(&self, scope: SearchScope) -> Option<&str> {
+            let query = self.search.query.as_ref()?;
+            (query.scope == scope).then_some(query.text.as_str())
         }
 
         /// Each match's place in the search the Grid shows.

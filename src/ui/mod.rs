@@ -169,11 +169,12 @@ pub enum UiAction {
     /// model.
     #[cfg(not(target_arch = "wasm32"))]
     IndexSelection,
-    /// Search for what this says; empty ends the search.
+    /// Search the open folder for what this says; empty ends the search.
     #[cfg(not(target_arch = "wasm32"))]
     Search(String),
     #[cfg(not(target_arch = "wasm32"))]
-    SetSearchScope(crate::app::SearchScope),
+    /// Search the whole catalog, on a page of its own; empty leaves it.
+    SearchCatalog(String),
     /// Open the folder of the search's photo that is selected.
     #[cfg(not(target_arch = "wasm32"))]
     GoToFolder,
@@ -660,8 +661,9 @@ fn dialogs(ui: &mut egui::Ui, app: &App, out: &mut FrameOutput) {
     modals::search_question_modal(ui, app, out);
 }
 
-/// The "LightPhotos" wordmark and the catalog picker at the left; Feedback, help,
-/// Tour and Settings at the right, on every screen. The wordmark copies the lightphotos.app site's
+/// The "LightPhotos" wordmark, the catalog picker, Undo, Redo and the field
+/// that searches the catalog at the left; Feedback, help, Tour and Settings at
+/// the right, on every screen. The wordmark copies the lightphotos.app site's
 /// `.lp-wordmark` style: "Light" in the default text color, "Photos" in
 /// italic brand blue. The web canvas fills the viewport, so the site's HTML
 /// header can't wrap it; native draws the same header.
@@ -744,6 +746,12 @@ fn app_header(ui: &mut egui::Ui, app: &App, out: &mut FrameOutput) {
                             out.actions.push(UiAction::OpenDownloads);
                         }
                     }
+                    // Last, in the room the buttons on both sides leave.
+                    #[cfg(not(target_arch = "wasm32"))]
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.add_space(font_size::px(ui.style(), 8.0));
+                        search::catalog_field(ui, app, out);
+                    });
                 });
             });
             ui.add_space(font_size::px(ui.style(), 4.0));
@@ -919,16 +927,22 @@ fn folder_title_bar(ui: &mut egui::Ui, app: &App, out: &mut FrameOutput) {
                 // cut short rather than drawn over them.
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     toolbar::slideshow_buttons(ui, app, out);
-                    #[cfg(not(target_arch = "wasm32"))]
-                    if app.search_on() {
-                        search::field(ui, app, out);
-                        search::status(ui, app, out);
-                    }
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                         let name = egui::RichText::new(name)
                             .size(font_size::px(ui.style(), 18.0))
                             .strong();
-                        ui.add(egui::Label::new(name).truncate());
+                        let room = ui.available_width();
+                        #[cfg(not(target_arch = "wasm32"))]
+                        let room = room - search::folder_field_room(ui, app);
+                        ui.scope(|ui| {
+                            ui.set_max_width(room.max(0.0));
+                            ui.add(egui::Label::new(name).truncate());
+                        });
+                        #[cfg(not(target_arch = "wasm32"))]
+                        if app.search_on() {
+                            search::folder_field(ui, app, out);
+                            search::status(ui, app, out);
+                        }
                     });
                 });
             } else {

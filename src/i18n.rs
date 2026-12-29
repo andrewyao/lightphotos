@@ -1013,7 +1013,6 @@ pub struct Strings {
     pub geotag_too_big: fn(usize) -> String,
     /// Camera, then how far off: hours and minutes.
     pub geotag_measured_off: fn(&str, u64, u64) -> String,
-    pub search_photos: &'static str,
     pub search_photos_tip: &'static str,
     pub clear_search: &'static str,
     pub search_all_folders: &'static str,
