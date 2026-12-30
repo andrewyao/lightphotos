@@ -197,6 +197,8 @@ pub(crate) struct AutoIndex {
     /// Each folder's photos, and how many are away.
     counts: HashMap<PathBuf, (usize, usize)>,
     in_flight: HashSet<PathBuf>,
+    /// Photos were indexed since the catalog search on show last ran.
+    search_behind: bool,
     model_errors: u32,
     failed: bool,
     lock: Option<std::fs::File>,
@@ -233,6 +235,7 @@ impl Default for AutoIndex {
             backlog: Backlog::default(),
             counts: HashMap::new(),
             in_flight: HashSet::new(),
+            search_behind: false,
             model_errors: 0,
             failed: false,
             lock: None,
@@ -426,6 +429,7 @@ impl App {
         let model = super::search::model_ready();
         self.follow_catalog(model);
         self.land_walks();
+        self.repeat_catalog_search();
 
         let now = Instant::now();
         let checked = self.auto_index_checks(now);
@@ -464,7 +468,7 @@ impl App {
             self.ask_for_search_model();
         }
         if let Ok(pace) = pace {
-            let open = self.playlist.as_ref().map(|pl| pl.dir().to_path_buf());
+            let open = self.open_dir().map(Path::to_path_buf);
             while self.auto_index.may_submit(pace, now) && self.index_worker_free() {
                 let Some(photo) = self.auto_index.backlog.take(open.as_deref()) else {
                     break;
@@ -538,7 +542,7 @@ impl App {
     }
 
     fn follow_open_folder(&mut self, model: bool) {
-        let open = self.playlist.as_ref().map(Playlist::dir);
+        let open = self.open_dir();
         if open == self.auto_index.folder.as_deref() {
             return;
         }
@@ -643,6 +647,8 @@ impl App {
         } else {
             self.auto_index.model_errors = 0;
         }
+        self.auto_index.search_behind = true;
+        self.repeat_catalog_search();
         // A search on screen can now look at the rest of its folder.
         let auto = &self.auto_index;
         let done = auto.folder.as_deref().is_some_and(|dir| {
@@ -650,7 +656,23 @@ impl App {
                 && !auto.backlog.folders.contains_key(dir)
                 && !auto.in_flight.iter().any(|p| p.parent() == Some(dir))
         });
-        if done {
+        if done && self.search_text_in(SearchScope::Folder).is_some() {
+            self.repeat_search();
+        }
+    }
+
+    /// Search the catalog again for the page on show, once everything found
+    /// to index is done.
+    fn repeat_catalog_search(&mut self) {
+        let auto = &mut self.auto_index;
+        let working = auto.backlog.len > 0
+            || !auto.in_flight.is_empty()
+            || auto.walk.is_some()
+            || auto.folder_walk.is_some();
+        if working || !std::mem::take(&mut auto.search_behind) {
+            return;
+        }
+        if self.search_text_in(SearchScope::Catalog).is_some() {
             self.repeat_search();
         }
     }
@@ -742,6 +764,23 @@ mod tests {
         let order: Vec<_> = std::iter::from_fn(|| backlog.take(Some(&p("/c")))).collect();
         assert_eq!(order, [p("/c/1"), p("/a/2"), p("/b/1")]);
         assert_eq!(backlog.len, 0);
+    }
+
+    #[test]
+    fn a_catalog_search_runs_again_once_everything_is_indexed() {
+        let mut two = crate::app::results::tests::Two::new("auto-results");
+        let (a, b) = (two.a[0].clone(), two.b[0].clone());
+        two.search(&[&a]);
+        let app = &mut two.app;
+        app.auto_index.in_flight = [a.clone(), b.clone()].into();
+        let landed = |path: &PathBuf| IndexOutcome {
+            path: path.clone(),
+            result: Default::default(),
+        };
+        app.land_auto_index(&landed(&a));
+        assert!(!app.searching(), "one is still out");
+        app.land_auto_index(&landed(&b));
+        assert!(app.searching(), "looks again for the page");
     }
 
     #[test]

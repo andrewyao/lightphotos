@@ -30,6 +30,7 @@
 //! state                    print one JSON line of the app's state
 //! run {"id":"photo.rate","params":{"stars":4}}
 //!                          run a command; print {"id", "ok": outcome} or {"id", "error", "message"}
+//! search a red car         search the whole catalog, as the search field does
 //! commands                 print every command id with an example, and every develop control
 //! quit
 //! ```
@@ -216,6 +217,7 @@ pub(crate) enum Step {
     Shot(String),
     State,
     Run(Box<Command>),
+    Search(String),
     Commands,
     Quit,
 }
@@ -471,6 +473,14 @@ fn parse_step(line: &str) -> Result<Step, String> {
             let json = line.trim_start().strip_prefix("run").unwrap_or_default();
             Step::Run(Box::new(Command::parse(json).map_err(|e| e.to_string())?))
         }
+        "search" => {
+            let rest = line.trim_start().strip_prefix("search");
+            let text = rest.unwrap_or_default().trim();
+            if text.is_empty() {
+                return Err("search takes text".into());
+            }
+            Step::Search(text.to_string())
+        }
         "commands" => Step::Commands,
         "quit" => Step::Quit,
         _ => return Err(format!("unknown step `{cmd}`")),
@@ -707,6 +717,7 @@ impl Driver {
                     };
                     println!("{reply}");
                 }
+                Step::Search(text) => self.app.search_catalog(text),
                 Step::Commands => {
                     let listing = self.app.listing();
                     println!(
@@ -992,6 +1003,7 @@ shot grid-1
 state
 run {"id":"photo.rate","params":{"stars":4}}
 run {"id":"preset.apply","params":{"name":"#1"}}
+search a red car
 commands
 quit
 "##;
@@ -1066,6 +1078,7 @@ quit
                     group: None,
                     photos: crate::command::Photos::Selected,
                 }))),
+                Step::Search("a red car".into()),
                 Step::Commands,
                 Step::Quit,
             ]
@@ -1103,6 +1116,7 @@ quit
             ),
             ("run {\"id\":\"no.such\"}", 1),
             ("commands all", 1),
+            ("search", 1),
         ] {
             let err = parse_script(script).unwrap_err();
             assert_eq!(err.line, line, "{script:?}: {}", err.message);

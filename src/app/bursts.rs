@@ -27,11 +27,11 @@ impl App {
     /// for the Time sort. Each landing re-sorts the Grid.
     /// Reads what the Grid's sort orders by for every photo that lacks it.
     pub(super) fn request_sort_meta(&mut self) {
+        // The signal cache seeds capture times without the rest.
+        let time = self.sort_order().key == GridSort::Time;
         let (Some(pl), Some(loader)) = (self.playlist.as_ref(), self.loader.as_mut()) else {
             return;
         };
-        // The signal cache seeds capture times without the rest.
-        let time = self.sort_order.key == GridSort::Time;
         for path in pl.entries() {
             let known = if time {
                 self.capture_times.contains_key(path)
@@ -100,7 +100,7 @@ impl App {
             .collect()
     }
 
-    pub(super) fn cell_path(&self, pos: usize) -> Option<PathBuf> {
+    pub(crate) fn cell_path(&self, pos: usize) -> Option<PathBuf> {
         let idx = *self.visible.get(pos)?;
         self.playlist.as_ref()?.entry(idx).map(Path::to_path_buf)
     }

@@ -17,6 +17,7 @@
 //! The index is derived data: a file that fails to open as a database is
 //! moved aside and an empty one made in its place.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
@@ -365,6 +366,15 @@ impl SearchStore {
                     })
                     .collect()
             }))
+    }
+
+    /// Every photo's fingerprint, as its file was when it was last indexed.
+    pub fn keys(&self) -> Result<HashMap<PathBuf, i64>, StoreError> {
+        let mut query = self.conn.prepare_cached("SELECT path, key FROM photo")?;
+        let rows = query.query_map([], |r| {
+            Ok((PathBuf::from(r.get::<_, String>(0)?), r.get(1)?))
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
     }
 
     /// Note that `photo`'s file, as it was when `key` was taken, could not

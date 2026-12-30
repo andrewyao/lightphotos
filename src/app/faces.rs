@@ -103,13 +103,13 @@ impl App {
         if cfg!(target_arch = "wasm32") {
             return Vec::new();
         }
-        let (Some(pl), Some(groups)) = (self.playlist.as_ref(), self.folder_store.groups()) else {
+        let (Some(dir), Some(groups)) = (self.open_dir(), self.folder_store.groups()) else {
             return Vec::new();
         };
         groups
             .iter()
             .flat_map(|(_, g)| g.members())
-            .map(|name| pl.dir().join(name))
+            .map(|name| dir.join(name))
             .filter(|p| {
                 !self.faces.quality.contains_key(p)
                     && !self.faces.pending.contains(p)

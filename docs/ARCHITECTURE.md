@@ -1059,35 +1059,47 @@ the open folder first"]
   never asks for permission.
 - `--drive` indexes only with `--auto-index`.
 
-A search covers the open folder. It is one more filter of the Grid
-(`App::recompute_cells`), and it sets the order.
+A search covers the catalog or the open folder. The two share the worker and
+the ranking, and differ in how the answer lands.
 
 ```mermaid
 flowchart TD
-    q["Search field, or view.filter {search}
-App::run_search"]
+    cat["Header's field: App::search_catalog
+Scope::Roots"]
+    fol["Folder's field,
+or view.filter {search}: App::run_search
+Scope::Photos"]
+    list["library::list_photos
+photos that are there now, missing folders"]
     pool["QueryPool: 1 worker (jobs/query.rs)"]
     word["keyword::Words
 file names, SearchStore::labels"]
     mix["ranked: names, then meaning, then labels"]
     enc["QueryEncoder (search/vector.rs)"]
     vec["SearchStore::vectors
-this folder, files not changed since"]
+photos in scope"]
     rank["vector::matches
 best first, near the best, above a floor"]
     land["App::land_search
 drops the answer of a replaced search"]
     grid["recompute_cells: filter and order"]
-    q --> pool --> enc --> rank
-    pool --> vec --> rank --> mix --> land --> grid
-    pool --> word --> mix
+    page["App::show_results
+the results page (app/results.rs)"]
+    cat --> pool
+    fol --> pool
+    pool --> list --> vec
+    pool --> enc --> rank
+    list --> word --> mix
+    vec --> rank --> mix --> land
+    land -->|"Folder"| grid
+    land -->|"Catalog"| page
 ```
 
 - Each word of the query must match the file name or a label. Without this rule
   "two people" returns each photo with a person in it.
 - When a word with a digit finds a file name, only file names are shown.
-- Labels are English in all app languages. Folder names are not searched,
-  because all photos of the open folder share one.
+- Labels are English in all app languages. A search of the catalog also looks
+  for the words in the names of the folders below a root.
 - The model sees a 256 px square. A photo is squeezed into it, as the model's
   own preprocessing does. A photo more than 2 times as long as it is wide is
   split into 3 to 8 squares that overlap. Its vectors are stored end to end in
@@ -1097,6 +1109,50 @@ drops the answer of a replaced search"]
 - The query worker keeps the text model while a search is on. The App drops
   the worker when the search ends or the folder closes.
 - When an indexing run ends, the search on screen runs again.
+- A folder of the catalog that is not mounted is not searched. The page names
+  it.
+
+### The results page
+
+The page (`app/results.rs`) is a `Playlist` with no folder. Its photos are from
+many folders, so file names can repeat. Code that needs the folder on screen
+asks `App::open_dir`, which gives `None` here.
+
+```mermaid
+flowchart LR
+    show["show_results
+keeps the folder, selection and scroll"]
+    load["load_records: 1 thread
+each photo's sidecar,
+then the writes still queued"]
+    store["FolderStore: Showing::Results
+records by full path"]
+    mark{"star, flag or label?"}
+    lock{"lock of the photo's folder"}
+    write["writeback queue"]
+    no["refused, with the reason"]
+    show --> load --> store --> mark
+    mark -- yes --> lock -- free --> write
+    mark -- no --> no
+    lock -- held --> no
+```
+
+- The page takes only marks (`App::can_mark`). `App::read_only` is true, so
+  each other edit is off.
+- A mark in a folder that another program holds is refused, not queued. A
+  queued mark that waits for the lock is lost when the app quits.
+  The app keeps at most 64 of these locks, because each is an open file. For
+  more folders it only tries the lock, and the writer thread takes it again.
+- The page searches again when automatic indexing has no photos left.
+- A search does not make the files of an Apple Photos month that nobody
+  opened. The page gives the number of these months.
+- No thumbnail or mask file is written into the folders of the page.
+- An export goes to the folder that the user chose. Without one, Export is off.
+- The page has its own sort (`GridSort::Match`). It is not saved.
+- An agent sees no photo of the page and can only open its folder.
+
+### Models and index
+
 - The models download after the user agrees, to
   `<config dir>/models/<model id>/`. Each file has a pinned revision, size
   and SHA-256. A file that does not match is deleted.
@@ -1138,6 +1194,7 @@ drops the answer of a replaced search"]
 | `jobs/library.rs` | The walk that finds the catalog's photos with no index row | Linux, macOS, Windows |
 | `app/auto_index.rs` | Indexing the catalog while the user is not busy | Linux, macOS, Windows |
 | `shell/power.rs` | Whether the computer runs on its battery | Linux, macOS, Windows |
+| `app/results.rs` | The page a search of the catalog opens | Linux, macOS, Windows |
 | `jobs/query.rs` | The search worker: words, query vector, then ranking | Linux, macOS, Windows |
 | `jobs/thumbnail.rs` | Decode-at-size for both the Loupe's screen-fit preview and Grid thumbnails, plus the on-disk `.thumb.jpg` cache in `.lightphotos/` | macOS (ImageIO) + Linux/Windows (`kamadak-exif`/`rawler`); wasm32 keeps the same entry naming through `web/web_thumb_cache.rs` |
 | `decode/image_encode.rs` | JPEG write for export | macOS (ImageIO) / Linux/Windows (`mozjpeg-rs`) |

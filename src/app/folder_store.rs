@@ -26,12 +26,21 @@ pub(super) struct CopiedSettings {
     pub(super) items: CopyItems,
 }
 
+/// What a background sidecar load read.
+pub(crate) enum Loaded {
+    /// A folder's sidecars.
+    Folder(PathBuf, crate::persist::folder_store::SidecarLoad),
+    /// Those of a search's photos.
+    #[cfg(not(target_arch = "wasm32"))]
+    Results(Vec<PathBuf>, crate::persist::folder_store::RecordLoad),
+}
+
 pub(super) struct FolderStoreLoad {
-    /// Directory and token of the background sidecar scan in flight, if any.
-    /// Cleared only when the result with the matching token lands. A token is
-    /// needed because fast A to B to A navigation runs two loads for A, and the
-    /// first one landing must not clear the second.
-    pending: Option<(PathBuf, u64)>,
+    /// Token of the background sidecar scan in flight, if any. Cleared only
+    /// when the result with the matching token lands. A token is needed
+    /// because fast A to B to A navigation runs two loads for A, and the first
+    /// one landing must not clear the second.
+    pending: Option<u64>,
     /// One per `request_folder_store_load` call.
     token: u64,
     tx: Sender<FolderStoreLoadResult>,
@@ -56,10 +65,10 @@ impl App {
         self.folder_store_load.pending.is_some()
     }
 
-    /// Makes the App act as if `dir`'s sidecars were still loading.
+    /// Makes the App act as if its folder's sidecars were still loading.
     #[cfg(test)]
-    pub(super) fn pretend_folder_store_loading(&mut self, dir: &Path) {
-        self.folder_store_load.pending = Some((dir.to_path_buf(), 1));
+    pub(super) fn pretend_folder_store_loading(&mut self) {
+        self.folder_store_load.pending = Some(1);
     }
 
     /// Swaps in `playlist`'s folder's derived-signal cache and copies what it
@@ -80,8 +89,27 @@ impl App {
     /// Vision work so a warm folder is not analysed twice. A quit in that
     /// window loses the outgoing folder's unwritten signals, which costs a
     /// recompute and nothing else.
+    ///
+    /// A search's photos have no one folder, so nothing is kept for them.
     pub(super) fn adopt_signal_cache(&mut self, playlist: &Playlist) {
-        let dir = playlist.dir();
+        let Some(dir) = playlist.dir() else {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                self.signal_load_rx = None;
+                let old = std::mem::replace(
+                    &mut self.signals,
+                    crate::persist::signalcache::SignalCache::empty(),
+                );
+                // Its last write can block on a stuck volume.
+                let spawned = std::thread::Builder::new()
+                    .name("signalcache-drop".into())
+                    .spawn(move || drop(old));
+                if let Err(e) = spawned {
+                    eprintln!("[lightphotos] could not start a thread: {e}");
+                }
+            }
+            return;
+        };
         // The maps are keyed by full path and never cleared, so a folder
         // already adopted this session has nothing new to seed.
         if self.signals.dir() == Some(dir) {
@@ -161,7 +189,7 @@ impl App {
                 self.faces.seed(p, q);
             }
         }
-        if self.eyes_filter_on() || self.sort_order.key == GridSort::Time {
+        if self.eyes_filter_on() || self.sort_order().key == GridSort::Time {
             self.recompute_visible();
         }
         self.request_redraw();
@@ -205,7 +233,7 @@ impl App {
                         .filter(|(_, r)| !r.fills.is_empty())
                         .map(|(name, r)| (name.clone(), r.fills.clone()))
                         .collect();
-                    let _ = tx.send((for_thread.clone(), token, mark, loaded));
+                    let _ = tx.send((token, mark, Loaded::Folder(for_thread.clone(), loaded)));
                     // Sweep after sending, because the UI waits on the folder store
                     // and nothing waits on the sweeps. Not in a read-only folder:
                     // the other program may be writing the files swept.
@@ -224,7 +252,7 @@ impl App {
                     }
                 });
             match spawned {
-                Ok(_) => self.folder_store_load.pending = Some((dir, token)),
+                Ok(_) => self.folder_store_load.pending = Some(token),
                 Err(e) => {
                     // Nothing of the folder's sidecars is known, so nothing
                     // in it is saved.
@@ -237,7 +265,7 @@ impl App {
                     self.folder_store
                         .note_persist_error(format!("could not load {}: {e}", dir.display()));
                     self.folder_store.abandon_load(mark);
-                    self.folder_store_load.pending = Some((dir, token));
+                    self.folder_store_load.pending = Some(token);
                 }
             }
         }
@@ -266,10 +294,10 @@ impl App {
                 let reads = self.web.read_inflight();
                 wasm_bindgen_futures::spawn_local(async move {
                     let loaded = crate::web::web_folder_store_fs::load_sidecars(&handle).await;
-                    let _ = tx.send((for_task, token, mark, loaded));
+                    let _ = tx.send((token, mark, Loaded::Folder(for_task, loaded)));
                     crate::web::web_thumb_cache::sweep_orphans(&handle, &live, reads).await;
                 });
-                self.folder_store_load.pending = Some((dir, token));
+                self.folder_store_load.pending = Some(token);
             }
             None => {
                 // No access to the folder: a decided, read-only visit that
@@ -281,24 +309,65 @@ impl App {
         }
     }
 
+    /// Points the folder store at a search's photos, which lie in `folders`,
+    /// and reads their sidecars in the background, as for a folder.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn request_results_load(
+        &mut self,
+        playlist: &Playlist,
+        folders: HashSet<crate::sidecar::FolderKey>,
+    ) {
+        let mark = self.folder_store.show_results(folders);
+        self.sync_read_only_derived();
+        self.folder_store_load.token += 1;
+        let token = self.folder_store_load.token;
+        // A load that can't start stays pending, as for a folder: the photos
+        // take no marks and don't export without their edits.
+        self.folder_store_load.pending = Some(token);
+        let tx = self.folder_store_load.tx.clone();
+        let photos = playlist.entries().to_vec();
+        let spawned = std::thread::Builder::new()
+            .name("results-load".into())
+            .spawn(move || {
+                let loaded = crate::persist::folder_store::load_records(&photos);
+                let _ = tx.send((token, mark, Loaded::Results(photos, loaded)));
+            });
+        if let Err(e) = spawned {
+            self.folder_store
+                .note_persist_error(format!("could not load the photos' edits: {e}"));
+            self.folder_store.abandon_load(mark);
+        }
+    }
+
     /// Applies finished folder store loads and refreshes the ratings and edits
-    /// mirrors for the open folder. Returns true while a load is still pending.
+    /// mirrors for the photos on show. Returns true while a load is still pending.
     pub(crate) fn poll_folder_store_load(&mut self) -> bool {
-        while let Ok((dir, token, mark, loaded)) = self.folder_store_load.rx.try_recv() {
-            let photos = match &self.playlist {
-                Some(p) if p.dir() == dir.as_path() => p.entries(),
-                _ => &[],
-            };
-            self.folder_store.apply_loaded(&dir, mark, loaded, photos);
-            // Match the token too: after A, B, A navigation two loads for A can
-            // be in flight, and only the latest clears pending.
-            if self.folder_store_load.pending.as_ref() == Some(&(dir.clone(), token)) {
+        while let Ok((token, mark, loaded)) = self.folder_store_load.rx.try_recv() {
+            // After A, B, A navigation two loads for A can be in flight, and
+            // only the latest clears pending.
+            let latest = self.folder_store_load.pending == Some(token);
+            if latest {
                 self.folder_store_load.pending = None;
             }
+            let here = match loaded {
+                Loaded::Folder(dir, loaded) => {
+                    let photos = match &self.playlist {
+                        Some(p) if p.dir() == Some(dir.as_path()) => p.entries(),
+                        _ => &[],
+                    };
+                    self.folder_store.apply_loaded(&dir, mark, loaded, photos);
+                    self.open_dir() == Some(dir.as_path())
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                Loaded::Results(photos, loaded) => {
+                    self.folder_store
+                        .apply_results(mark, &photos, loaded, latest);
+                    latest
+                }
+            };
             // Take and restore the playlist, because `reconcile_folder_store_mirrors`
             // needs `&mut self` while reading it.
             if let Some(playlist) = self.playlist.take() {
-                let here = playlist.dir() == dir.as_path();
                 if here {
                     self.reconcile_folder_store_mirrors(&playlist);
                 }
@@ -306,6 +375,10 @@ impl App {
                 if here {
                     self.recompute_visible();
                     self.resync_loupe_selection();
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if latest {
+                        self.finish_return();
+                    }
                     self.request_redraw();
                 }
             }
@@ -365,12 +438,22 @@ impl App {
         };
     }
 
-    /// Whether the open folder takes no edit from the user now: it is
-    /// read-only for this visit, because another program held it when it
-    /// opened, or its visit is still undecided (`Opening`). Every edit
-    /// control reads this.
+    /// Whether the photos on show take no edit from the user now: their
+    /// folder is read-only for this visit, because another program held it
+    /// when it opened, or its visit is still undecided (`Opening`), or they
+    /// are a search's. Every edit control but the marks' reads this.
     pub(crate) fn read_only(&self) -> bool {
-        self.folder_store.read_only().is_some() || self.folder_store.opening()
+        self.edit_refused_text().is_some()
+    }
+
+    /// Whether an edit goes ahead now: `marks` for one that only changes
+    /// stars, flags or labels.
+    pub(super) fn takes(&self, marks: bool) -> bool {
+        if marks {
+            self.can_mark()
+        } else {
+            !self.read_only()
+        }
     }
 
     /// Tell the derived-file writers which folders are read-only: the
@@ -379,7 +462,7 @@ impl App {
     pub(super) fn sync_read_only_derived(&mut self) {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let folders = self.folder_store.read_only_folders().clone();
+            let folders = self.folder_store.read_only_folders();
             self.coverage.set_read_only(folders.clone());
             if let Some(loader) = self.loader.as_ref() {
                 loader.set_read_only(folders);
@@ -395,15 +478,24 @@ impl App {
     }
 
     /// Why a user edit is refused right now, in the UI's language, or `None`
-    /// when edits are allowed: the folder is read-only, or its visit is still
-    /// undecided (`Opening`) so the store would drop the write. The keyboard
-    /// gate and the command dispatcher both read this so they cannot drift.
+    /// when edits are allowed: the photos are a search's, their folder is
+    /// read-only, or its visit is still undecided (`Opening`) so the store
+    /// would drop the write. The keyboard gate and the command dispatcher
+    /// both read this so they cannot drift.
     pub(super) fn edit_refused_text(&self) -> Option<String> {
-        self.folder_read_only_text().or_else(|| {
+        self.job_refused_text().or_else(|| {
             self.folder_store
                 .opening()
                 .then(|| crate::i18n::t().folder_opening.to_string())
         })
+    }
+
+    /// Why no job that edits photos starts now, however long it could wait.
+    pub(super) fn job_refused_text(&self) -> Option<String> {
+        if self.on_results() {
+            return Some(crate::i18n::t().results_no_edit.to_string());
+        }
+        self.folder_read_only_text()
     }
 
     /// Refuse a job that would write the open folder while it is read-only,
@@ -413,7 +505,7 @@ impl App {
     /// for yet is parked until the app holds the folder's lock
     /// (`save_patch`, docs/design/folder-lock.md rule 5).
     pub(super) fn refuse_if_read_only(&mut self) -> bool {
-        let Some(why) = self.folder_read_only_text() else {
+        let Some(why) = self.job_refused_text() else {
             return false;
         };
         self.set_status(StatusKind::Error, why);
@@ -422,9 +514,15 @@ impl App {
     }
 
     /// Say why an edit the user made with a control that is off was
-    /// dropped: the folder is read-only, or still opening.
-    pub(super) fn refuse_edit(&mut self) {
-        let Some(why) = self.edit_refused_text() else {
+    /// dropped: the folder is read-only, or still opening. `marks` is as for
+    /// [`takes`](Self::takes).
+    pub(super) fn refuse_edit(&mut self, marks: bool) {
+        let why = if marks {
+            self.mark_refused_text()
+        } else {
+            self.edit_refused_text()
+        };
+        let Some(why) = why else {
             return;
         };
         self.set_status(StatusKind::Error, why);
@@ -444,13 +542,16 @@ impl App {
         self.revert_refused_edits();
     }
 
-    /// Put back the app's copies of the photos whose edit the read-only
-    /// folder refused, and say why. The edit controls are off there, so
-    /// only a job result from before the visit gets this far.
-    pub(crate) fn revert_refused_edits(&mut self) {
+    /// Put back the app's copies of the photos whose edit the folder store
+    /// refused, and say why. In a read-only folder the edit controls are
+    /// off, so only a job result from before the visit gets this far; a
+    /// search's photo finds out who holds its folder when it is marked.
+    ///
+    /// Gives the reason when a mark was refused for its folder's holder.
+    pub(crate) fn revert_refused_edits(&mut self) -> Option<String> {
         let refused = self.folder_store.take_refused();
         if refused.is_empty() {
-            return;
+            return None;
         }
         for p in &refused {
             self.reconcile_photo(p);
@@ -459,7 +560,17 @@ impl App {
                 self.hist.invalidate();
             }
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(by) = self.folder_store.take_refused_by() {
+            self.recompute_visible();
+            self.resync_loupe_selection();
+            let why = by.read_only_text();
+            self.set_status(StatusKind::Error, why.clone());
+            self.request_redraw();
+            return Some(why);
+        }
         self.refuse_if_read_only();
+        None
     }
 
     /// Whether a rating or flag goes to `action_paths` rather than the one
@@ -503,6 +614,9 @@ impl App {
     /// The one writer of a photo's rating for an edit: records the rating it
     /// replaces for Undo, then stores the new one.
     fn put_rating(&mut self, path: &Path, stars: u8) {
+        if !self.folder_store.takes_mark(path) {
+            return;
+        }
         let before = self.rating_of(path);
         if before != stars {
             self.history.note_rating(path, before);
@@ -542,6 +656,9 @@ impl App {
     /// The one writer of a photo's flag for an edit: records the flag it
     /// replaces for Undo, then stores the new one.
     pub(super) fn put_flag(&mut self, path: &Path, flag: Option<Flag>) {
+        if !self.folder_store.takes_mark(path) {
+            return;
+        }
         let before = self.folder_store.flag(path);
         if before != flag {
             self.history.note_flag(path, before);

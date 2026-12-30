@@ -34,6 +34,9 @@ const BRIEF_WAIT: Duration = Duration::from_millis(100);
 /// How long opening a folder tries a lock whose holder is an app that is
 /// quitting: as long as that app lives, which the OS lock tells, up to this.
 const QUITTING_WAIT: Duration = Duration::from_secs(15);
+/// The most locks kept for folders that aren't open. Each is an open file,
+/// and a Mac app gets 256 of those for everything it does.
+const MAX_DRAINING: usize = 64;
 
 /// What the UI thread and the writer thread share, under one mutex that
 /// is never held across file I/O.
@@ -237,6 +240,47 @@ impl Locks {
                 eprintln!("[folder store] {e}; opening read-only");
                 Ok(Visit::ReadOnly(HeldBy::Unlockable))
             }
+        }
+    }
+
+    /// Hold `key`'s lock for a write about to be queued into a folder that
+    /// isn't open: one try, no wait. [`Locks::settle`] lets it go once the
+    /// folder's writes have landed. Only while no folder is open.
+    ///
+    /// Past [`MAX_DRAINING`] folders the lock is only tried and let go, and
+    /// the writer thread takes it again for the write.
+    pub(super) fn hold_for_write(&mut self, key: &FolderKey) -> Result<(), HeldBy> {
+        if self.draining.len() >= MAX_DRAINING && !self.draining.contains_key(key) {
+            return self.probe(key);
+        }
+        let tried = self.try_once(key);
+        self.leave();
+        match tried {
+            Ok(Visit::ReadOnly(by)) => Err(by),
+            Ok(_) => Ok(()),
+            Err(holder) => Err(held_by(holder)),
+        }
+    }
+
+    /// Whether a write into `key`'s folder could run now. Keeps no lock, and
+    /// leaves the writer thread's with it, since it may be mid-write.
+    fn probe(&self, key: &FolderKey) -> Result<(), HeldBy> {
+        {
+            let shared = lock(&self.shared);
+            if shared.writer.contains_key(key) || shared.lockless.contains(key) {
+                return Ok(());
+            }
+        }
+        match FolderLock::try_acquire(key.path(), Writer::App) {
+            Ok(_) | Err(LockError::Unsupported(_)) => Ok(()),
+            // Our own writer took it since.
+            Err(LockError::Busy(Some(h)))
+                if h.pid == std::process::id() && h.writer == Writer::AppSave =>
+            {
+                Ok(())
+            }
+            Err(LockError::Busy(holder)) => Err(held_by(holder)),
+            Err(LockError::Unavailable(_) | LockError::Refused(_)) => Err(HeldBy::Unlockable),
         }
     }
 
@@ -487,6 +531,31 @@ mod tests {
         let _ = std::fs::remove_dir_all(&a);
         let _ = std::fs::remove_dir_all(&b);
         assert!(a_held && a_free);
+    }
+
+    /// Marking photos of very many folders at once must not use up the app's
+    /// open files, and still refuses a folder another program holds.
+    #[test]
+    fn marking_many_folders_keeps_a_bounded_number_of_locks() {
+        let (root, _) = folder("many");
+        let mut locks = Locks::default();
+        let key = |i: usize| {
+            let dir = root.join(i.to_string());
+            std::fs::create_dir_all(&dir).unwrap();
+            FolderKey::of(&dir).unwrap()
+        };
+        let all_taken = (0..MAX_DRAINING + 5).all(|i| locks.hold_for_write(&key(i)).is_ok());
+        let kept = locks.draining.len();
+        let again = locks.hold_for_write(&key(0)).is_ok();
+        let held = key(MAX_DRAINING + 5);
+        let other = FolderLock::try_acquire(held.path(), Writer::Mcp).unwrap();
+        let refused = locks.hold_for_write(&held);
+        drop(other);
+        drop(locks);
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(all_taken && again);
+        assert_eq!(kept, MAX_DRAINING);
+        assert!(matches!(refused, Err(HeldBy::Mcp(_))));
     }
 
     /// A write into a folder another program holds is parked, not refused.

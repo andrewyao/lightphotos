@@ -90,10 +90,10 @@ impl App {
         self.expanded.retain(|p| !p.starts_with(root));
         self.subdirs.retain(|p, _| !p.starts_with(root));
         self.stale_subdirs.retain(|p| !p.starts_with(root));
-        let showing = self
-            .playlist
-            .as_ref()
-            .is_some_and(|pl| pl.dir().starts_with(root));
+        let showing = self.playlist.as_ref().is_some_and(|pl| match pl.dir() {
+            Some(dir) => dir.starts_with(root),
+            None => pl.entries().iter().any(|p| p.starts_with(root)),
+        });
         if showing {
             // The roots passed over weren't there; a drive unplugged since
             // launch isn't in `missing_roots` yet.
@@ -143,6 +143,12 @@ impl App {
         // The steps name this folder's photos, and no folder takes them back.
         self.history.clear();
         self.playlist = None;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.results = None;
+            self.returning = None;
+            self.forget_search();
+        }
         self.recompute_visible();
         self.clear_selection();
         self.folder_sel = None;
@@ -802,7 +808,7 @@ mod tests {
         app.load_playlist(Playlist::from_dir(&dir), dir.clone());
         let ui_wait = started.elapsed();
         let opening = app.read_only() && app.folder_store.opening();
-        app.refuse_edit();
+        app.refuse_edit(false);
         let refused = app.status_text() == Some(crate::i18n::t().folder_opening);
         wait_for_folder_store_within(&mut app, std::time::Duration::from_secs(20));
         let _ = release.join();
@@ -1316,7 +1322,7 @@ mod tests {
         let leaf_stays_closed = !app.is_expanded(&root.join("leaf"));
         let still = (
             app.folder_sel.clone(),
-            app.playlist.as_ref().map(|p| p.dir().to_path_buf()),
+            app.open_dir().map(Path::to_path_buf),
         );
         let _ = std::fs::remove_dir_all(&root);
         assert!(opened && closed && leaf_stays_closed);

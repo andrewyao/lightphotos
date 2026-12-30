@@ -169,9 +169,15 @@ pub enum UiAction {
     /// model.
     #[cfg(not(target_arch = "wasm32"))]
     IndexSelection,
-    /// Search the folder for what this says; empty shows it all again.
+    /// Search the open folder for what this says; empty ends the search.
     #[cfg(not(target_arch = "wasm32"))]
     Search(String),
+    #[cfg(not(target_arch = "wasm32"))]
+    /// Search the whole catalog, on a page of its own; empty leaves it.
+    SearchCatalog(String),
+    /// Open the folder of the search's photo that is selected.
+    #[cfg(not(target_arch = "wasm32"))]
+    GoToFolder,
     /// Index the photos the search shown could not look at.
     #[cfg(not(target_arch = "wasm32"))]
     IndexUnindexed,
@@ -430,6 +436,22 @@ pub enum ComfyAction {
 }
 
 impl UiAction {
+    /// Whether an action that [`edits_folder`](Self::edits_folder) changes
+    /// only stars, flags or labels, which a search's photos take too, or
+    /// steps the history, which there holds only those.
+    pub(crate) fn only_marks(&self) -> bool {
+        use UiAction::*;
+        matches!(
+            self,
+            Undo | Redo
+                | ToggleLabel(_)
+                | SetRating(_)
+                | SetFlag(_)
+                | RateGroupMember { .. }
+                | FlagGroupMember { .. }
+        )
+    }
+
     /// Whether the action edits the open folder's photos, so a read-only
     /// folder turns it away. Its control is off there too; this is the gate
     /// behind it.
@@ -501,6 +523,12 @@ pub(super) fn editable<R>(ui: &mut egui::Ui, app: &App, add: impl FnOnce(&mut eg
     ui.add_enabled_ui(!app.read_only(), add).inner
 }
 
+/// [`editable`] for the stars, flags and labels, which a search's photos
+/// take though they take no other edit.
+pub(super) fn markable<R>(ui: &mut egui::Ui, app: &App, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    ui.add_enabled_ui(app.can_mark(), add).inner
+}
+
 /// What `draw` returns to `main.rs` each frame.
 #[derive(Default)]
 pub struct FrameOutput {
@@ -537,6 +565,8 @@ pub(crate) use develop_panel::rail_button_rect;
 use develop_panel::{draw_develop_panel, draw_develop_rail};
 use export_panel::draw_export_panel;
 pub(crate) use form::Role;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use grid::grid_offset;
 use grid::{draw_grid, draw_left_panel};
 use info_panel::draw_info_panel;
 use loupe::draw_loupe;
@@ -631,8 +661,9 @@ fn dialogs(ui: &mut egui::Ui, app: &App, out: &mut FrameOutput) {
     modals::search_question_modal(ui, app, out);
 }
 
-/// The "LightPhotos" wordmark and the catalog picker at the left; Feedback, help,
-/// Tour and Settings at the right, on every screen. The wordmark copies the lightphotos.app site's
+/// The "LightPhotos" wordmark, the catalog picker, Undo, Redo and the field
+/// that searches the catalog at the left; Feedback, help, Tour and Settings at
+/// the right, on every screen. The wordmark copies the lightphotos.app site's
 /// `.lp-wordmark` style: "Light" in the default text color, "Photos" in
 /// italic brand blue. The web canvas fills the viewport, so the site's HTML
 /// header can't wrap it; native draws the same header.
@@ -715,6 +746,12 @@ fn app_header(ui: &mut egui::Ui, app: &App, out: &mut FrameOutput) {
                             out.actions.push(UiAction::OpenDownloads);
                         }
                     }
+                    // Last, in the room the buttons on both sides leave.
+                    #[cfg(not(target_arch = "wasm32"))]
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.add_space(font_size::px(ui.style(), 8.0));
+                        search::catalog_field(ui, app, out);
+                    });
                 });
             });
             ui.add_space(font_size::px(ui.style(), 4.0));
@@ -864,10 +901,13 @@ fn paint_undo_arrow(
 /// the slide show's Play button. In the Loupe it adds a back arrow to the
 /// Grid and the open photo's name and dimensions.
 fn folder_title_bar(ui: &mut egui::Ui, app: &App, out: &mut FrameOutput) {
-    let name = app
-        .folder_sel()
-        .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
-        .unwrap_or_default();
+    let name = if app.on_results() {
+        (t().results_for)(app.search_text().unwrap_or_default())
+    } else {
+        app.folder_sel()
+            .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+            .unwrap_or_default()
+    };
     egui::Panel::top("folder_title").show_inside(ui, |ui| {
         ui.add_space(font_size::px(ui.style(), 4.0));
         ui.horizontal(|ui| {
@@ -887,16 +927,22 @@ fn folder_title_bar(ui: &mut egui::Ui, app: &App, out: &mut FrameOutput) {
                 // cut short rather than drawn over them.
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     toolbar::slideshow_buttons(ui, app, out);
-                    #[cfg(not(target_arch = "wasm32"))]
-                    if app.search_on() {
-                        search::field(ui, app, out);
-                        search::status(ui, app, out);
-                    }
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                         let name = egui::RichText::new(name)
                             .size(font_size::px(ui.style(), 18.0))
                             .strong();
-                        ui.add(egui::Label::new(name).truncate());
+                        let room = ui.available_width();
+                        #[cfg(not(target_arch = "wasm32"))]
+                        let room = room - search::folder_field_room(ui, app);
+                        ui.scope(|ui| {
+                            ui.set_max_width(room.max(0.0));
+                            ui.add(egui::Label::new(name).truncate());
+                        });
+                        #[cfg(not(target_arch = "wasm32"))]
+                        if app.search_on() {
+                            search::folder_field(ui, app, out);
+                            search::status(ui, app, out);
+                        }
                     });
                 });
             } else {
@@ -908,6 +954,8 @@ fn folder_title_bar(ui: &mut egui::Ui, app: &App, out: &mut FrameOutput) {
         if let Some(why) = app.folder_read_only_text() {
             form::error(ui, &why);
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        search::missing(ui, app);
         ui.add_space(font_size::px(ui.style(), 4.0));
     });
 }
@@ -948,6 +996,13 @@ fn loupe_title(ui: &mut egui::Ui, app: &App, folder: String, out: &mut FrameOutp
     ui.label(egui::RichText::new("/").size(size).color(dim));
     ui.add_space(gap);
     ui.label(egui::RichText::new(name).size(size));
+    #[cfg(not(target_arch = "wasm32"))]
+    if app.on_results() {
+        ui.add_space(gap);
+        if ui.button(t().go_to_folder).clicked() {
+            out.actions.push(UiAction::GoToFolder);
+        }
+    }
     // Right to left: the full-screen button sits at the far right, the
     // signal bars and the dimensions before it.
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

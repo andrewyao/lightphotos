@@ -1,0 +1,24 @@
+# Search every folder of the catalog, mark a photo there, and go back. Make
+# two folders of photos with the same names first, and open the one above:
+#   make-fixture.sh /tmp/s/one && make-fixture.sh /tmp/s/two
+#   lightphotos --drive search-catalog.txt --drive-out /tmp/d /tmp/s
+# File names match without the search model.
+size 1200 800
+idle
+search 0003
+idle
+state
+shot results
+click-cell 1
+key 4
+idle
+shot results-marked
+key e
+idle
+shot results-loupe
+key g
+key esc
+idle
+state
+shot back
+quit

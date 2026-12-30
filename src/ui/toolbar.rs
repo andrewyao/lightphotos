@@ -291,6 +291,7 @@ impl ToolbarControl {
                     GridSort::Quality => t.sort_quality,
                     GridSort::Rating => t.sort_rating,
                     GridSort::Edited => t.sort_edited,
+                    GridSort::Match => t.sort_match,
                 };
                 egui::ComboBox::from_id_salt("grid_sort")
                     .selected_text(name(current))
@@ -307,6 +308,7 @@ impl ToolbarControl {
                                 GridSort::Quality => Some(t.sort_quality_tip),
                                 GridSort::Rating => Some(t.sort_rating_tip),
                                 GridSort::Edited => Some(t.sort_edited_tip),
+                                GridSort::Match => None,
                             };
                             if let Some(tip) = tip {
                                 item = item.on_hover_text(tip);
@@ -324,17 +326,22 @@ impl ToolbarControl {
                 } else {
                     ("\u{2191}", t.sort_ascending_tip)
                 };
-                super::flat_toggle(ui, false, glyph).on_hover_text(tip)
+                // The best match has only one way round.
+                ui.add_enabled_ui(app.sort_order().key != GridSort::Match, |ui| {
+                    super::flat_toggle(ui, false, glyph).on_hover_text(tip)
+                })
+                .inner
             }
         }
     }
 }
 
-/// The Grid's sorts on offer. Quality waits out a scoring run, since each
+/// The Grid's sorts on offer: the best match on a search's page only. Quality waits out a scoring run, since each
 /// new score would reorder the Grid, and the browser can't read a file's
 /// metadata by path.
 fn sort_choices(app: &App) -> Vec<GridSort> {
     [
+        GridSort::Match,
         GridSort::Name,
         GridSort::Time,
         GridSort::Modified,
@@ -347,6 +354,7 @@ fn sort_choices(app: &App) -> Vec<GridSort> {
     .into_iter()
     .filter(|&sort| match sort {
         GridSort::Quality => app.quality_sort_available(),
+        GridSort::Match => app.on_results(),
         _ => !(cfg!(target_arch = "wasm32") && sort.reads_files()),
     })
     .collect()
@@ -652,12 +660,22 @@ pub(super) fn strip_bar(ui: &mut egui::Ui, app: &App, out: &mut FrameOutput) {
         (t.selected_n_photos)(n)
     });
 
+    #[cfg(not(target_arch = "wasm32"))]
+    // The Loupe's title row has the button; this row is full there.
+    if n == 1
+        && app.mode() == ViewMode::Grid
+        && app.on_results()
+        && ui.button(t.go_to_folder).clicked()
+    {
+        out.actions.push(UiAction::GoToFolder);
+    }
+
     // One walk of the selection for the stars, the flags and the score.
     let marks = app.selection_summary(n > 1);
     let (lo, hi) = marks.rating_span;
     let star_w = font_size::px(ui.style(), 20.0);
     let star_font = egui::FontId::proportional(font_size::px(ui.style(), 18.0));
-    super::editable(ui, app, |ui| {
+    super::markable(ui, app, |ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
         for s in 1..=5u8 {
             let (r, resp) =
@@ -684,7 +702,7 @@ pub(super) fn strip_bar(ui: &mut egui::Ui, app: &App, out: &mut FrameOutput) {
         }
     });
     let flag_w = font_size::px(ui.style(), 20.0);
-    super::editable(ui, app, |ui| {
+    super::markable(ui, app, |ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
         for flag in FLAG_STATES {
             let coverage = marks.flag_coverage(flag);
@@ -916,7 +934,7 @@ pub(super) fn pick_actions(ui: &mut egui::Ui, app: &App, out: &mut FrameOutput) 
     };
     // The toolbar wraps, but never inside the label.
     ui.add(egui::Label::new(egui::RichText::new(label).strong()).extend());
-    super::editable(ui, app, |ui| rate_menu(ui, out));
+    super::markable(ui, app, |ui| rate_menu(ui, out));
     // The toolbar sits at the window's bottom, so the menu opens upward.
     let button = ui.button(actions_label(true));
     egui::Popup::menu(&button)

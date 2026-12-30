@@ -289,8 +289,19 @@ const MATCH_MARGIN: f32 = 0.044;
 /// | 0.09  | 0.87      | 0.61   | 10%                       | 0.6                              |
 ///
 /// The searches were COCO's 80 object names, and a photo was right when the
-/// object fills 1% of it. The number shown for an absent thing grows with the
-/// folder. Of 500 searches by a photo's caption, 98% found the photo at 0.08.
+/// object fills 1% of it. Of 500 searches by a photo's caption, 98% found the photo at 0.08.
+///
+/// A search of the catalog looks through more photos. In all 5,000 of val2017,
+/// with "absent" counted by searching only the photos without the object:
+///
+/// | photos | floor | precision | recall | left empty | median shown for an absent thing |
+/// |--------|-------|-----------|--------|------------|----------------------------------|
+/// | 300    | 0.08  | 0.79      | 0.66   | 4%         | 1                                |
+/// | 2,000  | 0.08  | 0.82      | 0.61   | 0%         | 7                                |
+/// | 5,000  | 0.08  | 0.85      | 0.57   | 0%         | 17                               |
+/// | 5,000  | 0.09  | 0.87      | 0.55   | 0%         | 6                                |
+///
+/// Real matches stay as precise, so one floor serves both.
 const MATCH_FLOOR: f32 = 0.08;
 
 /// The highest cosine of `query` with a photo's vectors. Every vector is unit

@@ -5,13 +5,16 @@
 //! the catalog's index lacks, keeps the workers fed, and they save what they
 //! find. The index is the catalog's, so a run carries on across a
 //! folder change. Without the model a search is by word: file names, and on
-//! macOS the labels the system gives a photo. A search narrows
-//! and orders the Grid like its other filters, and ends with the folder.
+//! macOS the labels the system gives a photo.
+//!
+//! A search of the catalog, from the header's field, opens a page of its own
+//! (`results`). A search of the open folder narrows and orders the Grid
+//! like its other filters, and ends with the folder.
 
 use super::*;
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) use native::{model_ready, Search, SearchQuestion};
+pub(crate) use native::{model_ready, Search, SearchQuestion, SearchScope};
 
 /// Whether this build can search. The browser has no room for the model, and
 /// the App Store build has no network entitlement to download it with.
@@ -26,7 +29,7 @@ mod native {
 
     use crate::jobs::index::{photo_key, Configs, IndexPool, IndexRequest, Wants, LABELS_OFFERED};
     use crate::jobs::photo_job::PhotoJob;
-    use crate::jobs::query::{QueryPool, QueryRequest};
+    use crate::jobs::query::{QueryPool, QueryRequest, Scope};
     use crate::search::models::{ModelError, ModelStore, SIGLIP2};
     use crate::search::store::SearchStore;
 
@@ -69,6 +72,13 @@ mod native {
         DownloadModel,
     }
 
+    /// Where a search looks. Each has its own field.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(crate) enum SearchScope {
+        Catalog,
+        Folder,
+    }
+
     enum Asking {
         TurnOn,
         DownloadModel(Waiting),
@@ -105,6 +115,7 @@ mod native {
     struct Query {
         id: u64,
         text: String,
+        scope: SearchScope,
         /// Whether the answer to `id` is still out.
         running: bool,
         /// The newest answer. While a new query runs it is the last one's, so
@@ -113,9 +124,13 @@ mod native {
     }
 
     struct Found {
-        /// Each match's place, 0 for the best.
-        ranks: HashMap<PathBuf, usize>,
+        /// Each match's place, 0 for the best. `None` for a search of the
+        /// catalog, whose page holds only its matches.
+        ranks: Option<HashMap<PathBuf, usize>>,
         unindexed: Vec<PathBuf>,
+        /// Catalog folders that weren't there to search.
+        missing: Vec<PathBuf>,
+        unopened_months: usize,
     }
 
     struct Download {
@@ -534,22 +549,52 @@ mod native {
         /// Show the open folder's photos that match `text`, best first. Empty
         /// text clears the search. Does nothing in the Loupe, as `set_filter`
         /// does not.
+        /// From a catalog search's page it goes back to the folder first.
         pub(crate) fn run_search(&mut self, text: &str) {
+            if self.search_on() && self.mode == ViewMode::Grid {
+                self.leave_results();
+            }
+            if self.open_dir().is_some() {
+                self.search(text, SearchScope::Folder);
+            }
+        }
+
+        /// Show the catalog's photos that match `text`, on a page of their
+        /// own, from any screen. Empty text leaves the page. While Search is
+        /// off it asks to turn it on.
+        pub(crate) fn search_catalog(&mut self, text: &str) {
+            if text.trim().is_empty() {
+                if self.search_text_in(SearchScope::Catalog).is_some() {
+                    self.enter_grid();
+                    self.clear_search();
+                }
+            } else if !self.search_on() {
+                self.search.asking = Some(Asking::TurnOn);
+                self.request_redraw();
+            } else if !self.catalog.folders().is_empty() {
+                self.enter_grid();
+                self.search(text, SearchScope::Catalog);
+            }
+        }
+
+        fn search(&mut self, text: &str, scope: SearchScope) {
             let text = text.trim();
-            if !self.search_on() || self.mode == ViewMode::Loupe || self.playlist.is_none() {
+            if !self.search_on() || self.mode == ViewMode::Loupe {
                 return;
             }
             if text.is_empty() {
                 self.clear_search();
                 return;
             }
-            self.submit_query(text.into());
+            self.submit_query(text.into(), scope);
             self.request_redraw();
         }
 
-        fn submit_query(&mut self, text: String) {
-            let Some(photos) = self.playlist.as_ref().map(|pl| pl.entries().to_vec()) else {
-                return;
+        fn submit_query(&mut self, text: String, scope: SearchScope) {
+            let within = match (scope, self.playlist.as_ref()) {
+                (SearchScope::Catalog, _) => Scope::Roots(self.catalog.folders().to_vec()),
+                (SearchScope::Folder, Some(pl)) => Scope::Photos(pl.entries().to_vec()),
+                (SearchScope::Folder, None) => return,
             };
             if self.search.query_pool.is_none() {
                 self.search.query_pool = QueryPool::new();
@@ -570,11 +615,12 @@ mod native {
                 text: text.clone(),
                 catalog_dir,
                 model_dir,
-                photos,
+                scope: within,
             });
             self.search.query = Some(Query {
                 id,
                 text,
+                scope,
                 running: true,
                 found: self.search.query.take().and_then(|q| q.found),
             });
@@ -582,8 +628,9 @@ mod native {
 
         /// Search again for what is showing, now that more is indexed.
         pub(in crate::app) fn repeat_search(&mut self) {
-            if let Some(text) = self.search.query.as_ref().map(|q| q.text.clone()) {
-                self.submit_query(text);
+            let query = self.search.query.as_ref();
+            if let Some((text, scope)) = query.map(|q| (q.text.clone(), q.scope)) {
+                self.submit_query(text, scope);
             }
         }
 
@@ -605,7 +652,7 @@ mod native {
             self.searching()
         }
 
-        pub(super) fn land_search(
+        pub(in crate::app) fn land_search(
             &mut self,
             id: u64,
             answer: Result<crate::jobs::query::Matches, String>,
@@ -616,12 +663,24 @@ mod native {
             match answer {
                 Ok(m) => {
                     query.running = false;
-                    query.found = Some(Found {
-                        ranks: m.photos.into_iter().zip(0..).collect(),
+                    let mut found = Found {
+                        ranks: None,
                         unindexed: m.unindexed,
-                    });
-                    self.grid_scroll_reset = true;
-                    self.recompute_visible();
+                        missing: m.missing,
+                        unopened_months: m.unopened_months,
+                    };
+                    match query.scope {
+                        SearchScope::Folder => {
+                            found.ranks = Some(m.photos.into_iter().zip(0..).collect());
+                            query.found = Some(found);
+                            self.grid_scroll = Some(crate::app::results::GridScroll::Top);
+                            self.recompute_visible();
+                        }
+                        SearchScope::Catalog => {
+                            query.found = Some(found);
+                            self.show_results(m.photos, m.folders);
+                        }
+                    }
                 }
                 Err(e) => {
                     eprintln!("[search] {e}");
@@ -632,8 +691,13 @@ mod native {
             self.request_redraw();
         }
 
-        /// Show the whole folder again, in the Grid's own order.
+        /// Show the whole folder again, in the Grid's own order. A catalog
+        /// search's page closes.
         pub(crate) fn clear_search(&mut self) {
+            if self.on_results() {
+                self.leave_results();
+                return;
+            }
             if self.search.query.is_none() {
                 return;
             }
@@ -659,12 +723,36 @@ mod native {
             self.search.query.as_ref().map(|q| q.text.as_str())
         }
 
-        /// Each match's place in the search the Grid shows.
-        pub(crate) fn search_ranks(&self) -> Option<&HashMap<PathBuf, usize>> {
-            Some(&self.search.query.as_ref()?.found.as_ref()?.ranks)
+        /// The query typed last, while a search of `scope` is on.
+        pub(crate) fn search_text_in(&self, scope: SearchScope) -> Option<&str> {
+            let query = self.search.query.as_ref()?;
+            (query.scope == scope).then_some(query.text.as_str())
         }
 
-        /// The folder's photos the search shown could not look at.
+        /// Each match's place in the search the Grid shows.
+        pub(crate) fn search_ranks(&self) -> Option<&HashMap<PathBuf, usize>> {
+            self.search.query.as_ref()?.found.as_ref()?.ranks.as_ref()
+        }
+
+        /// The catalog folders the search shown could not look in.
+        pub(crate) fn search_missing(&self) -> &[PathBuf] {
+            self.search
+                .query
+                .as_ref()
+                .and_then(|q| q.found.as_ref())
+                .map_or(&[], |f| &f.missing)
+        }
+
+        /// How many months of Apple Photos had no files yet to search.
+        pub(crate) fn search_unopened_months(&self) -> usize {
+            self.search
+                .query
+                .as_ref()
+                .and_then(|q| q.found.as_ref())
+                .map_or(0, |f| f.unopened_months)
+        }
+
+        /// The photos the search shown could not look at.
         pub(crate) fn search_unindexed(&self) -> &[PathBuf] {
             self.search
                 .query
@@ -681,11 +769,17 @@ mod native {
         /// worker behind it.
         #[cfg(test)]
         pub(super) fn pretend_search(&mut self, text: &str) -> u64 {
+            self.pretend_search_of(text, SearchScope::Folder)
+        }
+
+        #[cfg(test)]
+        pub(in crate::app) fn pretend_search_of(&mut self, text: &str, scope: SearchScope) -> u64 {
             self.search.last_query += 1;
             let id = self.search.last_query;
             self.search.query = Some(Query {
                 id,
                 text: text.into(),
+                scope,
                 running: true,
                 found: self.search.query.take().and_then(|q| q.found),
             });
@@ -754,7 +848,7 @@ mod tests {
     fn found(paths: &[PathBuf], matches: &[usize]) -> Matches {
         Matches {
             photos: matches.iter().map(|&i| paths[i].clone()).collect(),
-            unindexed: Vec::new(),
+            ..Matches::default()
         }
     }
 

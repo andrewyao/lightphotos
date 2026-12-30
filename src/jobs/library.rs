@@ -6,6 +6,7 @@
 //! is too slow for the UI thread. It never reads a photo's contents.
 
 use std::collections::HashSet;
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError};
@@ -130,6 +131,67 @@ fn walk(
     }
 }
 
+/// Visit `root` and every folder below it, until `visit` breaks. `seen` holds
+/// the folders already visited, by canonical path, so a link back up ends.
+fn each_folder(
+    root: PathBuf,
+    seen: &mut HashSet<PathBuf>,
+    mut visit: impl FnMut(PathBuf) -> ControlFlow<()>,
+) {
+    let mut stack = vec![(root, 0usize)];
+    while let Some((dir, depth)) = stack.pop() {
+        let Ok(canonical) = std::fs::canonicalize(&dir) else {
+            continue;
+        };
+        if !seen.insert(canonical) {
+            continue;
+        }
+        if depth < MAX_DEPTH {
+            // Taken from the end, so of folders named by date the newest
+            // comes first.
+            stack.extend(list_subdirs(&dir).into_iter().map(|d| (d, depth + 1)));
+        }
+        if visit(dir).is_break() {
+            return;
+        }
+    }
+}
+
+/// The photos in and below some folders, by name alone: no file is opened.
+#[derive(Default)]
+pub struct Listing {
+    pub photos: Vec<PathBuf>,
+    /// The folders asked for that aren't there, as on an unplugged drive.
+    pub missing: Vec<PathBuf>,
+    /// Months of Apple Photos whose photos have no files yet. Making them
+    /// asks Photos about each photo, which is too slow for a search.
+    pub unopened_months: usize,
+}
+
+/// List every photo in `roots` and below, each folder once, in path order.
+pub fn list_photos(roots: &[PathBuf]) -> Listing {
+    let mut listing = Listing::default();
+    let mut seen = HashSet::new();
+    for root in roots {
+        if !crate::shell::access::reachable(root) {
+            listing.missing.push(root.clone());
+            continue;
+        }
+        each_folder(root.clone(), &mut seen, |dir| {
+            #[cfg(all(target_os = "macos", feature = "apple-photos"))]
+            if crate::apple_photos::is_unopened_month(&dir) {
+                listing.unopened_months += 1;
+            }
+            listing
+                .photos
+                .extend_from_slice(Playlist::from_dir(&dir).entries());
+            ControlFlow::Continue(())
+        });
+    }
+    listing.photos.sort();
+    listing
+}
+
 impl Walker<'_> {
     fn stopped(&self) -> bool {
         self.cancel.load(Ordering::Relaxed)
@@ -140,25 +202,20 @@ impl Walker<'_> {
         if crate::apple_photos::root() == Some(root.as_path()) {
             return self.apple_photos();
         }
-        let mut stack = vec![(root, 0usize)];
-        while let Some((dir, depth)) = stack.pop() {
+        let mut seen = std::mem::take(&mut self.seen);
+        let mut result = Ok(());
+        each_folder(root, &mut seen, |dir| {
             if self.stopped() {
-                return Ok(());
+                return ControlFlow::Break(());
             }
-            let Ok(canonical) = std::fs::canonicalize(&dir) else {
-                continue;
-            };
-            if !self.seen.insert(canonical) {
-                continue;
+            result = self.folder(dir, false);
+            match result {
+                Ok(()) => ControlFlow::Continue(()),
+                Err(_) => ControlFlow::Break(()),
             }
-            if depth < MAX_DEPTH {
-                // Taken from the end, so of folders named by date the newest
-                // comes first.
-                stack.extend(list_subdirs(&dir).into_iter().map(|d| (d, depth + 1)));
-            }
-            self.folder(dir, false)?;
-        }
-        Ok(())
+        });
+        self.seen = seen;
+        result
     }
 
     /// Every month of the library. A month nobody opened has no files yet,
@@ -353,6 +410,21 @@ mod tests {
 
     #[cfg(all(target_os = "macos", feature = "apple-photos"))]
     #[test]
+    fn a_search_counts_the_months_of_apple_photos_nobody_opened() {
+        use crate::apple_photos::{kit, root, scan_library, sync_month};
+        let _one = kit::only(&[("A/L0/001", "a.jpg", 20_000), ("B/L0/001", "b.jpg", 20_400)]);
+        scan_library().unwrap();
+        let roots = [root().unwrap().to_path_buf()];
+        let listing = list_photos(&roots);
+        assert_eq!((listing.photos.len(), listing.unopened_months), (0, 2));
+        let library = crate::apple_photos::list_library().unwrap().unwrap();
+        sync_month(&library.months()[0]).unwrap();
+        let listing = list_photos(&roots);
+        assert_eq!((listing.photos.len(), listing.unopened_months), (1, 1));
+    }
+
+    #[cfg(all(target_os = "macos", feature = "apple-photos"))]
+    #[test]
     fn every_month_of_apple_photos_is_walked_only_with_permission() {
         use crate::apple_photos::{kit, root};
         let _one = kit::only(&[("A/L0/001", "a.jpg", 20_000), ("B/L0/001", "b.jpg", 20_400)]);
@@ -364,6 +436,7 @@ mod tests {
         kit::library().access = kit::Access::Granted;
         let found = run(&catalog, Scope::Roots(vec![root.clone()]));
         assert_eq!(found.len(), 2);
+        assert_eq!(list_photos(std::slice::from_ref(&root)).unopened_months, 0);
         assert!(found[0].dir > found[1].dir, "newest first");
         assert!(found.iter().all(|f| f.changed && f.todo.len() == 1));
         assert!(kit::library().downloads.is_empty());

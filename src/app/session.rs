@@ -187,7 +187,7 @@ impl App {
     /// list rides along until the default catalog holds it.
     fn current_session(&self) -> Option<Session> {
         let legacy_folders = self.legacy_folders.clone();
-        let Some(dir) = self.playlist.as_ref().map(|pl| pl.dir().to_path_buf()) else {
+        let Some(dir) = self.open_dir().map(Path::to_path_buf) else {
             return self.session.clone().map(|session| Session {
                 legacy_folders,
                 ..session
@@ -275,11 +275,8 @@ impl App {
     /// session, open it.
     pub(super) fn restore_session_view(&mut self, session: &Session) {
         let pos = session.photo.as_deref().and_then(|photo| {
-            let pl = self.playlist.as_ref()?;
-            let idx = pl.index_of(photo.file_name()?)?;
-            (pl.entry(idx) == Some(photo))
-                .then(|| self.place_of(idx).cell())
-                .flatten()
+            let idx = self.playlist.as_ref()?.index_of_photo(photo)?;
+            self.place_of(idx).cell()
         });
         if let Some(pos) = pos {
             self.select_single(pos);
@@ -559,7 +556,10 @@ mod tests {
     /// With no session at all, a catalog's first folder that exists opens.
     #[test]
     fn without_a_session_the_first_listed_folder_opens() {
-        let (gone, here) = (PathBuf::from("/lightphotos-no-such-folder"), tree("first"));
+        let (gone, here) = (
+            PathBuf::from("/lightphotos-no-such-folder"),
+            tree("first-listed"),
+        );
         let mut app = app_listing(&[&gone, &here]);
         app.restore_last_session();
         assert_eq!(app.folder_sel.as_deref(), Some(here.as_path()));

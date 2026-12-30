@@ -237,7 +237,9 @@ impl App {
         let paths = self.resolve(cmd.photos()?).ok()?;
         let playlist = self.playlist.as_ref()?;
         let anchor = self.folder_anchor.as_ref();
-        let folder_held = anchor.is_some_and(|a| a.holds(playlist.dir()));
+        let folder_held = anchor
+            .zip(playlist.dir())
+            .is_some_and(|(a, dir)| a.holds(dir));
         let outside = paths
             .iter()
             .find(|photo| match playlist.links().contains(*photo) {
@@ -280,7 +282,7 @@ impl App {
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn screenshot_shows_outside(&self) -> Option<String> {
         let open_and_unheld = self.folder_sel.is_some() && !self.folder_held();
-        if self.folder_anchor.is_none() || open_and_unheld {
+        if self.folder_anchor.is_none() || open_and_unheld || self.on_results() {
             return Some("no screenshot for an agent: the user has no folder open for it".into());
         }
         let outside = self.link_outside()?;
@@ -290,9 +292,13 @@ impl App {
         ))
     }
 
-    /// Whether the open folder is the anchor or inside it.
+    /// Whether the open folder is the anchor or inside it. A catalog
+    /// search's photos come from anywhere, so on its page nothing is held.
     #[cfg(not(target_arch = "wasm32"))]
     fn folder_held(&self) -> bool {
+        if self.on_results() {
+            return false;
+        }
         let anchor = self.folder_anchor.as_ref();
         self.folder_sel
             .as_deref()
@@ -416,6 +422,13 @@ impl App {
         };
         if let Some(why) = self.agent_refusal(&cmd) {
             return Err(refuse(why));
+        }
+        // A search's photos come from every folder of the catalog.
+        if self.on_results() && !matches!(cmd, Command::OpenFolder(_)) {
+            return Err(refuse(
+                "the user is looking at a search of the whole catalog, which an agent can't \
+                 see; open their folder first",
+            ));
         }
         match &cmd {
             Command::Export(p) => return self.agent_export(p.clone()),

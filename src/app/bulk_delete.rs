@@ -198,6 +198,24 @@ impl App {
         );
     }
 
+    /// [`Self::start_delete`] with a worker that trashes nothing until the
+    /// returned sender drops, so a test can look at a batch that is certain
+    /// to be running still.
+    #[cfg(test)]
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn start_delete_held(&mut self, paths: Vec<PathBuf>) -> Sender<()> {
+        let (hold, held) = channel::<()>();
+        self.start_delete_with(paths, |done_tx| {
+            spawn_trash_worker_with(done_tx, move |path| {
+                // The limit turns a trash call on the calling thread into a
+                // failed test, not a hang.
+                let _ = held.recv_timeout(std::time::Duration::from_secs(20));
+                crate::shell::trash::move_to_trash(path)
+            })
+        });
+        hold
+    }
+
     /// [`Self::start_delete`] with the trash worker passed in, so a test can
     /// stand in for it and hand back results at its own pace.
     fn start_delete_with(
@@ -216,7 +234,7 @@ impl App {
         // Photos go to the Trash at once, so not while the visit is still
         // undecided either: the folder may turn out to be another's.
         if self.read_only() {
-            self.refuse_edit();
+            self.refuse_edit(false);
             return;
         }
         if self.bulk_delete.is_some() || self.export_running() {
@@ -622,14 +640,12 @@ mod tests {
     #[test]
     fn the_trash_call_does_not_happen_on_the_calling_thread() {
         let (mut app, dir, paths) = app_with_photos(&["a.jpg", "b.jpg", "c.jpg"]);
-        app.start_delete(paths.clone());
-
-        // `start_delete` polls once, so some results may already be in, but
-        // the batch must still be live rather than finished inline.
+        let hold = app.start_delete_held(paths.clone());
         assert!(
             app.bulk_delete.is_some(),
             "a delete must outlive the frame that started it"
         );
+        drop(hold);
         drain(&mut app);
         assert!(paths.iter().all(|p| !p.exists()), "every photo is trashed");
         assert!(
@@ -836,17 +852,14 @@ mod tests {
         crate::persist::folder_store::FolderStore::with_dir(new_dir.clone()).set(&survivor, 4);
 
         app.selected = (0..old_paths.len()).collect();
-        app.delete_selection();
-        assert!(
-            app.bulk_delete.is_some(),
-            "the batch must still be running for the folder change to matter"
-        );
+        let hold = app.start_delete_held(app.selected_member_paths());
 
         app.load_playlist(Playlist::from_dir(&new_dir), new_dir.clone());
         assert!(
             app.bulk_delete.is_some(),
             "a folder change must not stop the batch"
         );
+        drop(hold);
         wait_for_folder_store_within(&mut app, Duration::from_secs(20));
         app.select_single(1);
         app.select_toggle(0);
@@ -943,11 +956,7 @@ mod tests {
     #[test]
     fn a_second_delete_is_refused_while_one_is_running() {
         let (mut app, dir, paths) = app_with_photos(&["a.jpg", "b.jpg", "c.jpg", "d.jpg"]);
-        app.start_delete(paths[..2].to_vec());
-        assert!(
-            app.bulk_delete.is_some(),
-            "the first batch must still be running for this to test anything"
-        );
+        let hold = app.start_delete_held(paths[..2].to_vec());
         app.start_delete(paths[2..].to_vec());
 
         assert_eq!(
@@ -955,6 +964,7 @@ mod tests {
             Some(crate::i18n::t().delete_in_progress),
             "the second batch is refused, not queued behind the first"
         );
+        drop(hold);
         drain(&mut app);
         assert!(
             paths[2].exists() && paths[3].exists(),

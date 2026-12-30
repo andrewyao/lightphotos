@@ -1383,8 +1383,9 @@ fn tile_marks(
     hovered: bool,
     out: &mut FrameOutput,
 ) {
-    // Its stars, flags and buttons edit, so a read-only folder turns them off.
-    super::editable(ui, app, |ui| {
+    // Its stars, flags and buttons edit, so a read-only folder turns them
+    // off. A search's photos have only the stars and flags.
+    super::markable(ui, app, |ui| {
         tile_marks_in(ui, app, rect, path, is_rep, hovered, out);
     });
 }
@@ -1417,7 +1418,7 @@ fn tile_marks_in(
         return;
     }
     let t = crate::i18n::t();
-    let tools = hovered && !is_rep;
+    let tools = hovered && !is_rep && !app.on_results();
     let band_h = form::compact_button_height(ui).max(star_w) + pad;
     let band = egui::Rect::from_min_max(
         egui::pos2(rect.left(), rect.bottom() - band_h),

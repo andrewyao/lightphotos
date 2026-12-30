@@ -25,9 +25,11 @@ Keyboard shortcuts are in [`docs/KEYBOARD_SHORTCUTS.md`](docs/KEYBOARD_SHORTCUTS
 
 ## Search
 
-The Grid can find photos in the open folder by what they show: type "dog on a
-beach" and press `Enter`. Matches show best first, and the star, flag and label
-filters narrow them further.
+The Grid can find photos by what they show: type "dog on a beach" and press
+`Enter`. Matches from every folder in your catalog show on one page, best first.
+You can rate, flag, label and export them there; Go to Folder opens a photo's
+own folder to edit it. The field in the top bar looks in every folder. The one
+beside a folder's name looks only in that folder.
 
 Search is off until you turn it on, when the app asks or in Settings
 (`Cmd`+`,`) under Search. Searching by what a photo shows needs a model, a

@@ -31,8 +31,8 @@ mod sync;
 
 #[cfg(all(target_os = "macos", feature = "apple-photos"))]
 pub(crate) use sync::{
-    ask_access, can_fetch, count_edited, delete, ensure_local, evict, is_month, list_library,
-    scan_library, send, sync_month, thumbnail, touch, Access, Change, Synced,
+    ask_access, can_fetch, count_edited, delete, ensure_local, evict, is_month, is_unopened_month,
+    list_library, scan_library, send, sync_month, thumbnail, touch, Access, Change, Synced,
 };
 
 #[cfg(all(target_os = "macos", feature = "apple-photos"))]

@@ -203,6 +203,8 @@ impl State {
         if !folder_held {
             self.folder = None;
             self.photo = None;
+            self.search = None;
+            self.visible = 0;
         }
         if !(folder_held && photo_held) {
             self.rating = None;
@@ -233,7 +235,7 @@ impl State {
             },
             catalog: app.catalog.name().to_string(),
             folder_roots: app.folder_roots().to_vec(),
-            folder: app.folder_sel(),
+            folder: app.folder_sel().filter(|_| !app.on_results()),
             sel: app.sel(),
             selected: app.selected_positions(),
             photo: path

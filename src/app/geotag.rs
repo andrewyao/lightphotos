@@ -300,8 +300,8 @@ impl App {
     /// Open the dialog over `sources`. The cameras of the folder and its
     /// subfolders, and the chosen folders, are read off the UI thread.
     pub(super) fn open_import_dialog(&mut self, sources: Vec<PathBuf>) {
-        let opened =
-            read_cameras(self.open_dir()).and_then(|reading| Ok((reading, search(&sources)?)));
+        let opened = read_cameras(self.open_dir().map(Path::to_path_buf))
+            .and_then(|reading| Ok((reading, search(&sources)?)));
         let (reading, found) = match opened {
             Ok(opened) => opened,
             Err(reason) => {
@@ -424,17 +424,13 @@ impl App {
         if self.geotag.job.is_some() {
             return Err(crate::i18n::t().geotag_busy.into());
         }
-        if let Some(reason) = self.folder_read_only_text() {
+        if let Some(reason) = self.job_refused_text() {
             return Err(reason);
         }
         if self.open_dir().is_none() {
             return Err(CommandError::NoPhotos.to_string());
         }
         Ok(())
-    }
-
-    fn open_dir(&self) -> Option<PathBuf> {
-        self.playlist.as_ref().map(|pl| pl.dir().to_path_buf())
     }
 
     /// Start matching the open folder's photos on `tracks`.
@@ -457,6 +453,7 @@ impl App {
         self.check_can_geotag()?;
         let dir = self
             .open_dir()
+            .map(Path::to_path_buf)
             .ok_or_else(|| CommandError::NoPhotos.to_string())?;
         let (tx, events) = std::sync::mpsc::channel();
         spawn("geotag", move || {

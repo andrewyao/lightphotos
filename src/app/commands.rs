@@ -24,6 +24,12 @@ impl App {
         self.history.end();
         self.save_edit_unless_dragging();
         self.request_redraw();
+        // A search's photo finds out only now that its folder is held.
+        if self.on_results() {
+            if let Some(reason) = self.revert_refused_edits() {
+                return Err(CommandError::Failed { reason });
+            }
+        }
         out
     }
 
@@ -47,7 +53,11 @@ impl App {
         // Before anything runs, so an undo neither stops a batch nor pops
         // its step in a folder that can't save the result.
         if cmd.writes_photos() {
-            if let Some(reason) = self.folder_read_only_text() {
+            let refused = match cmd.only_marks() {
+                true if self.on_results() => self.mark_refused_text(),
+                _ => self.job_refused_text(),
+            };
+            if let Some(reason) = refused {
                 return Err(CommandError::Failed { reason });
             }
             // A folder still deciding its visit can't take an edit yet: the
@@ -177,7 +187,8 @@ impl App {
         Ok(paths)
     }
 
-    /// The playlist is one folder, so a file name names at most one photo.
+    /// In a folder a file name names at most one photo. On a search's page it
+    /// names the best match of that name, and a full path names any.
     fn resolve_one(&self, name: &Path) -> Result<PathBuf, CommandError> {
         let entries = self.playlist.as_ref().map_or(&[][..], |pl| pl.entries());
         entries
@@ -739,6 +750,9 @@ impl App {
     /// The one writer of a photo's label for an edit: records the label it
     /// replaces for Undo, then stores the new one.
     fn put_label(&mut self, path: &Path, label: Option<ColorLabel>) {
+        if !self.folder_store.takes_mark(path) {
+            return;
+        }
         let before = self.folder_store.label(path);
         if before != label {
             self.history.note_label(path, before);

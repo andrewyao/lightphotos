@@ -307,6 +307,13 @@ impl App {
         if any_pending() {
             return Some(t.export_masks_detecting);
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.on_results()
+            && matches!(self.exports.settings.target, ExportTarget::Folder(_))
+            && self.export_folder().is_none()
+        {
+            return Some(t.export_results_need_folder);
+        }
         // The usual Exports folder beside the photos would be inside the
         // app's own settings folder, where nobody would find it.
         if matches!(
@@ -397,11 +404,16 @@ impl App {
         let _ = self.start_export(self.action_paths(), None);
     }
 
-    /// Where a folder export would land, for the form to show.
+    /// Where a folder export would land, for the form to show. A search's
+    /// photos have no one folder to put `Exports` in, so they need a folder
+    /// the user chose.
     pub(crate) fn export_folder(&self) -> Option<PathBuf> {
         #[cfg(not(target_arch = "wasm32"))]
         if let ExportTarget::Folder(FolderChoice::Custom(dir)) = &self.exports.settings.target {
             return Some(dir.clone());
+        }
+        if self.on_results() {
+            return None;
         }
         self.folder_sel
             .clone()
@@ -1237,6 +1249,57 @@ mod status_tests {
         let _ = std::fs::remove_dir_all(&out);
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_searchs_photos_export_to_the_one_folder_the_user_chose() {
+        let mut two = crate::app::results::tests::Two::new("results-export");
+        let photos = [two.a[0].clone(), two.b[0].clone()];
+        for photo in &photos {
+            crate::decode::image_encode::encode_jpeg(
+                photo,
+                16,
+                16,
+                &[90, 120, 150, 255].repeat(16 * 16),
+                crate::decode::image_encode::JpegQuality::Export,
+            )
+            .unwrap();
+        }
+        two.search(&[&photos[0], &photos[1]]);
+        let app = &mut two.app;
+        app.selected = [0, 1].into();
+        app.exports.exporter = Some(crate::export::Exporter::new());
+        app.exports.settings.target = ExportTarget::Folder(FolderChoice::ExportsSubfolder);
+        assert_eq!(app.export_folder(), None);
+        assert_eq!(
+            app.export_blocker(),
+            Some(crate::i18n::t().export_results_need_folder)
+        );
+        app.toggle_export_form();
+        app.run_export_form();
+        assert!(!app.export_busy(), "nothing runs without a folder");
+
+        let out = temp_folder("results-export-out");
+        app.exports.settings.target = ExportTarget::Folder(FolderChoice::Custom(out.clone()));
+        app.run_export_form();
+        assert!(app.export_busy());
+        let deadline = Instant::now() + std::time::Duration::from_secs(30);
+        while app.export_busy() {
+            assert!(Instant::now() < deadline, "the batch finished in time");
+            let outcomes = app.poll_exporter();
+            if !outcomes.is_empty() {
+                app.on_export_outcomes(outcomes);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let written = std::fs::read_dir(&out).unwrap().count();
+        let _ = std::fs::remove_dir_all(&out);
+        assert_eq!(written, 2, "one name from two folders makes two files");
+        for photo in &photos {
+            let folder = photo.parent().unwrap();
+            assert!(!folder.join("exports").exists() && !folder.join("Exports").exists());
+        }
+    }
+
     #[test]
     fn a_stale_status_expires_when_nothing_is_running() {
         let app = app_with_a_stale_status();
@@ -1310,8 +1373,8 @@ mod status_tests {
         app.playlist = Some(crate::navigation::Playlist::from_dir(&dir));
         app.recompute_visible();
         app.selected.insert(0);
-        app.delete_selection();
-        // `delete_selection` sets its own progress toast; run it past expiry.
+        let hold = app.start_delete_held(app.selected_member_paths());
+        // The delete sets its own progress toast; run it past expiry.
         let msg = app.status_text().unwrap().to_string();
         for _ in 0..3 {
             age_status(&mut app, 2);
@@ -1324,6 +1387,7 @@ mod status_tests {
             Some(msg.as_str()),
             "a running delete must keep its progress toast on screen"
         );
+        drop(hold);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1533,6 +1597,46 @@ mod form_tests {
         app.sel = None;
         app.selected.clear();
         assert_eq!(app.export_with(vec![paths[1].clone()], None, None), waiting);
+    }
+
+    /// A search's photo gets its mask detected in memory: the export goes on,
+    /// and no mask file lands in the photo's folder.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_searchs_photo_exports_once_its_mask_is_detected() {
+        use crate::app::coverage::{test_support::half_left, CoverageStore};
+        use crate::develop::{DetectTarget, Mask};
+
+        let mut two = crate::app::results::tests::Two::new("results-mask");
+        let photo = two.b[0].clone();
+        two.app.coverage = CoverageStore::with_detector(half_left);
+        two.search(&[&photo]);
+        let sky = vec![Mask::detected(DetectTarget::Sky)];
+        two.app.masks.insert(photo.clone(), sky);
+        let waiting = Some(crate::i18n::t().export_masks_detecting);
+        let blocker = |app: &App| app.export_blocker_for(std::slice::from_ref(&photo));
+        two.app.exports.settings.target =
+            ExportTarget::Folder(FolderChoice::Custom(std::env::temp_dir()));
+        two.app.coverage.kick(
+            std::slice::from_ref(&photo),
+            &two.app.masks,
+            &two.app.detections,
+        );
+        assert_eq!(blocker(&two.app), waiting);
+        let deadline = Instant::now() + std::time::Duration::from_secs(10);
+        while blocker(&two.app) == waiting {
+            assert!(Instant::now() < deadline, "the detection finished in time");
+            two.app.poll_coverage();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(blocker(&two.app), None);
+        let files: Vec<_> = std::fs::read_dir(photo.with_file_name(crate::sidecar::SIDECAR_DIR))
+            .into_iter()
+            .flatten()
+            .filter_map(|f| Some(f.ok()?.file_name().to_string_lossy().into_owned()))
+            .filter(|n| !n.ends_with(".xmp") && n != ".lock")
+            .collect();
+        assert_eq!(files, Vec::<String>::new());
     }
 
     /// Export's two sections, Destination and Output, set each label over

@@ -39,7 +39,7 @@ impl App {
         // against the folder store, so the two must agree before it starts.
         self.save_edit();
         // Each new score would reorder the Grid under the pointer.
-        if self.sort_order.key == GridSort::Quality {
+        if self.sort_order().key == GridSort::Quality {
             self.apply_sort(SortOrder::default());
         }
         self.score_job

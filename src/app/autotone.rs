@@ -988,7 +988,7 @@ mod tests {
         let (mut app, dir, a, _b) = grid_with_two_photos("autotone-folder-store-race");
         app.shown = Shown::Preview(a.clone(), 1024, 1024);
         app.hist.set_sample(vec![[0.02f32; 3]; 64]);
-        app.pretend_folder_store_loading(&dir);
+        app.pretend_folder_store_loading();
 
         app.auto_tone_shown();
 
@@ -1008,7 +1008,7 @@ mod tests {
             .iter()
             .position(|&i| app.playlist.as_ref().and_then(|pl| pl.entry(i)) == Some(b.as_path()));
         assert!(app.sel.is_some());
-        app.pretend_folder_store_loading(&dir);
+        app.pretend_folder_store_loading();
 
         app.auto_tone_selected();
 
@@ -1020,7 +1020,7 @@ mod tests {
     #[test]
     fn successive_cmd_u_requests_during_folder_store_load_are_preserved_once() {
         let (mut app, dir, a, b) = grid_with_two_photos("autotone-successive-folder-store-race");
-        app.pretend_folder_store_loading(&dir);
+        app.pretend_folder_store_loading();
 
         for path in [&a, &b, &a] {
             app.sel = app.visible.iter().position(|&i| {
@@ -1071,7 +1071,7 @@ mod tests {
     fn selection_request_replaces_deferred_single_photo_requests() {
         let (mut app, dir, a, b) = grid_with_two_photos("autotone-selection-folder-store-race");
         let c = dir.join("c.jpg");
-        app.pretend_folder_store_loading(&dir);
+        app.pretend_folder_store_loading();
 
         app.auto_tone_batch(vec![a.clone()], DeferredAutoToneMode::Append);
         app.auto_tone_batch(
@@ -1092,7 +1092,7 @@ mod tests {
         app.sel = None;
         app.want = Some(a.clone());
         app.hist.set_sample(Vec::new());
-        app.pretend_folder_store_loading(&dir);
+        app.pretend_folder_store_loading();
 
         app.auto_tone_selected();
 
