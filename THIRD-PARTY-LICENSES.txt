@@ -1341,10 +1341,10 @@ Apache License
 --------------------------------------------------------------------------------
 
 Used by:
-  ab_glyph 0.2.32
+  ab_glyph 0.2.33
   ab_glyph_rasterizer 0.1.10
   constant_time_eq 0.6.2
-  owned_ttf_parser 0.25.1
+  owned_ttf_parser 0.25.3
   ryu 1.0.23
   spirv 0.4.0+sdk-1.4.341.0
 
@@ -2135,7 +2135,7 @@ DEALINGS IN THE SOFTWARE.
 --------------------------------------------------------------------------------
 
 Used by:
-  clipboard-win 5.4.1
+  clipboard-win 5.5.1
 
 Boost Software License - Version 1.0 - August 17th, 2003
 
@@ -5850,10 +5850,10 @@ DEALINGS IN THE SOFTWARE.
 --------------------------------------------------------------------------------
 
 Used by:
-  zbus 5.19.1
-  zbus_macros 5.19.1
+  zbus 5.19.2
+  zbus_macros 5.19.2
   zbus_names 4.3.4
-  zvariant 5.15.0
+  zvariant 5.15.2
   zvariant_derive 5.15.0
 
 Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors
@@ -7819,7 +7819,7 @@ Used by:
   adler2 2.0.1
   anyhow 1.0.104
   async-channel 2.5.0
-  async-executor 1.14.0
+  async-executor 1.14.1
   async-fs 2.2.0
   async-io 2.6.0
   async-lock 3.4.2
@@ -7869,7 +7869,7 @@ Used by:
   pastey 0.1.1
   pastey 0.2.4
   pin-project-internal 1.1.13
-  pin-project-lite 0.2.17
+  pin-project-lite 0.2.19
   pin-project 1.1.13
   piper 0.2.5
   polling 3.11.0
@@ -7899,7 +7899,7 @@ Used by:
   wasm_thread 0.3.3
   x11-dl 2.21.0
   zmij 1.0.21
-  zvariant_utils 4.2.0
+  zvariant_utils 4.2.1
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
