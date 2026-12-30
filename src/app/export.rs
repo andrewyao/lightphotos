@@ -1373,8 +1373,8 @@ mod status_tests {
         app.playlist = Some(crate::navigation::Playlist::from_dir(&dir));
         app.recompute_visible();
         app.selected.insert(0);
-        app.delete_selection();
-        // `delete_selection` sets its own progress toast; run it past expiry.
+        let hold = app.start_delete_held(app.selected_member_paths());
+        // The delete sets its own progress toast; run it past expiry.
         let msg = app.status_text().unwrap().to_string();
         for _ in 0..3 {
             age_status(&mut app, 2);
@@ -1387,6 +1387,7 @@ mod status_tests {
             Some(msg.as_str()),
             "a running delete must keep its progress toast on screen"
         );
+        drop(hold);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
