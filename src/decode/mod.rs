@@ -10,3 +10,5 @@ pub mod image_encode;
 // rawler is LGPL-2.1 and must stay out of the macOS build.
 #[cfg(not(target_os = "macos"))]
 pub mod rawler;
+#[cfg(any(not(target_os = "macos"), test))]
+mod xmp;

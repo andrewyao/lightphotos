@@ -211,7 +211,7 @@ objc2-app-kit = { version = "0.3.2", features = ["NSApplication", "NSResponder",
 objc2-uniform-type-identifiers = { version = "0.3.2", default-features = false, features = ["std", "UTType"] }
 objc2-core-graphics = "0.3.2"
 objc2-core-foundation = { version = "0.3.2", features = ["CFURL", "CFString", "CFBase", "CFData", "CFDictionary", "CFArray"] }
-objc2-image-io = { version = "0.3.2", features = ["CGImageSource", "CGImageDestination"] }
+objc2-image-io = { version = "0.3.2", features = ["CGImageSource", "CGImageDestination", "CGImageMetadata"] }
 # RAW decode through CIRAWFilter (`decode/image_decode/raw_filter.rs`).
 objc2-core-image = { version = "0.3.2", default-features = false, features = [
     "std",

@@ -1596,6 +1596,9 @@ impl App {
             self.load_selected();
         }
 
+        #[cfg(not(target_arch = "wasm32"))]
+        self.sync_photo_labels();
+
         // Both readers dedupe in-flight requests, so asking every frame is cheap.
         if let Some(path) = self.metadata_to_read() {
             #[cfg(not(target_arch = "wasm32"))]

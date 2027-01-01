@@ -16,6 +16,15 @@ pub type Label = (String, f32);
 /// while "art" went from 1 wrong photo in 7 to 5 in 13 at 0.15.
 const MIN_CONFIDENCE: f32 = 0.3;
 
+/// The labels a search by word goes by, to read: `palm_tree` as "palm tree".
+pub fn sure_labels(labels: &[Label]) -> Vec<String> {
+    labels
+        .iter()
+        .filter(|(_, sure)| *sure >= MIN_CONFIDENCE)
+        .map(|(label, _)| label.replace('_', " "))
+        .collect()
+}
+
 /// Words that say nothing of a photo.
 const SKIPPED: [&str; 14] = [
     "a", "an", "and", "at", "by", "for", "from", "in", "of", "on", "or", "the", "to", "with",

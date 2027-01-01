@@ -15,7 +15,8 @@ use std::path::Path;
 
 use crate::decode::image_decode::{
     apply_exif_orientation, check_decode_size, dms_to_degrees, finite, fit_within, non_empty,
-    DecodedImage, DecodedImageFields, Flash, Gps, ImageMetadata, PixelFormat, WhiteBalance,
+    Credits, DecodedImage, DecodedImageFields, Flash, Gps, ImageMetadata, PixelFormat,
+    WhiteBalance,
 };
 
 /// rawler allocates its raw buffer at whatever size the file claims. 0.7.2
@@ -799,6 +800,12 @@ fn fill_from_rawler(meta: &mut ImageMetadata, raw: &rawler::decoders::RawMetadat
     meta.white_balance = exif
         .white_balance
         .and_then(|w| WhiteBalance::from_exif(w.into()));
+    meta.credits = Credits {
+        creators: exif.artist.iter().cloned().collect(),
+        copyright: exif.copyright.clone(),
+        ..Default::default()
+    }
+    .tidied();
     meta.capture_date = exif
         .date_time_original
         .as_deref()

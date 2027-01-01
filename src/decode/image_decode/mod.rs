@@ -31,10 +31,12 @@ use objc2_image_io::{
     kCGImagePropertyExifOffsetTimeOriginal, kCGImagePropertyExifSubsecTimeOriginal,
     kCGImagePropertyExifWhiteBalance, kCGImagePropertyGPSAltitude, kCGImagePropertyGPSAltitudeRef,
     kCGImagePropertyGPSDictionary, kCGImagePropertyGPSLatitude, kCGImagePropertyGPSLatitudeRef,
-    kCGImagePropertyGPSLongitude, kCGImagePropertyGPSLongitudeRef, kCGImagePropertyOrientation,
-    kCGImagePropertyPixelHeight, kCGImagePropertyPixelWidth, kCGImagePropertyTIFFDateTime,
-    kCGImagePropertyTIFFDictionary, kCGImagePropertyTIFFMake, kCGImagePropertyTIFFModel,
-    CGImageSource,
+    kCGImagePropertyGPSLongitude, kCGImagePropertyGPSLongitudeRef, kCGImagePropertyIPTCByline,
+    kCGImagePropertyIPTCCaptionAbstract, kCGImagePropertyIPTCCopyrightNotice,
+    kCGImagePropertyIPTCDictionary, kCGImagePropertyIPTCKeywords, kCGImagePropertyIPTCObjectName,
+    kCGImagePropertyOrientation, kCGImagePropertyPixelHeight, kCGImagePropertyPixelWidth,
+    kCGImagePropertyTIFFCopyright, kCGImagePropertyTIFFDateTime, kCGImagePropertyTIFFDictionary,
+    kCGImagePropertyTIFFMake, kCGImagePropertyTIFFModel, CGImageSource,
 };
 
 #[cfg(target_os = "macos")]
@@ -206,6 +208,46 @@ pub struct ImageMetadata {
     /// return it. Read from the header without decoding, so the Loupe knows
     /// the true resolution while it still shows a preview.
     pub source_size: Option<(u32, u32)>,
+    pub credits: Credits,
+}
+
+/// What people write into a photo about it, tidied for display.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Credits {
+    pub title: Option<String>,
+    pub caption: Option<String>,
+    pub keywords: Vec<String>,
+    pub creators: Vec<String>,
+    pub copyright: Option<String>,
+}
+
+/// The most of one text and of one list that is kept. A file can hold
+/// megabytes, and the Info page lays all of it out.
+const MAX_CREDIT_CHARS: usize = 2000;
+const MAX_CREDIT_ITEMS: usize = 200;
+
+impl Credits {
+    /// Trim every text, drop the blank ones and cut the long ones.
+    pub(crate) fn tidied(self) -> Credits {
+        let tidy = |text: String| {
+            let text = text.trim_matches(|c: char| c.is_whitespace() || c == '\0');
+            (!text.is_empty()).then(|| text.chars().take(MAX_CREDIT_CHARS).collect::<String>())
+        };
+        let list = |texts: Vec<String>| {
+            texts
+                .into_iter()
+                .filter_map(tidy)
+                .take(MAX_CREDIT_ITEMS)
+                .collect()
+        };
+        Credits {
+            title: self.title.and_then(tidy),
+            caption: self.caption.and_then(tidy),
+            keywords: list(self.keywords),
+            creators: list(self.creators),
+            copyright: self.copyright.and_then(tidy),
+        }
+    }
 }
 
 /// What the Grid's sorts read from a photo's file and metadata. Each is
@@ -751,8 +793,40 @@ pub fn read_metadata(path: &Path) -> ImageMetadata {
             );
         }
     }
+    meta.credits = read_credits(&source, &props);
 
     meta
+}
+
+/// ImageIO puts what XMP, IPTC and EXIF say under the IPTC keys, whichever
+/// the file has. EXIF's `Copyright` stays with TIFF, and its `Artist` is in
+/// neither, only in the metadata tree.
+#[cfg(target_os = "macos")]
+fn read_credits(source: &CGImageSource, props: &CFDictionary) -> Credits {
+    let iptc = dict_dictionary(props, key!(kCGImagePropertyIPTCDictionary));
+    let text = |key| iptc.and_then(|d| dict_string(d, key));
+    let list = |key| iptc.map(|d| dict_strings(d, key)).unwrap_or_default();
+    let mut creators = list(key!(kCGImagePropertyIPTCByline));
+    if creators.is_empty() {
+        // SAFETY: no options are passed; a missing index returns NULL, mapped to `None`.
+        let tree = unsafe { source.metadata_at_index(0, None) };
+        let path = CFString::from_static_str("dc:creator[0]");
+        // SAFETY: `tree` is a live metadata tree, there is no parent tag, and
+        // `path` is a valid CFString. A missing tag returns NULL, mapped to `None`.
+        let artist = tree.and_then(|t| unsafe { t.string_value_with_path(None, &path) });
+        creators.extend(artist.map(|a| a.to_string()));
+    }
+    Credits {
+        title: text(key!(kCGImagePropertyIPTCObjectName)),
+        caption: text(key!(kCGImagePropertyIPTCCaptionAbstract)),
+        keywords: list(key!(kCGImagePropertyIPTCKeywords)),
+        creators,
+        copyright: text(key!(kCGImagePropertyIPTCCopyrightNotice)).or_else(|| {
+            dict_dictionary(props, key!(kCGImagePropertyTIFFDictionary))
+                .and_then(|tiff| dict_string(tiff, key!(kCGImagePropertyTIFFCopyright)))
+        }),
+    }
+    .tidied()
 }
 
 /// Borrowed pointer to the value for `key`, unchecked. Null if absent.
@@ -766,13 +840,35 @@ fn dict_raw(dict: &CFDictionary, key: &CFString) -> *const c_void {
 /// before casting, because a crafted file can store any type under any key.
 #[cfg(target_os = "macos")]
 fn dict_string(dict: &CFDictionary, key: &CFString) -> Option<String> {
-    let ptr = dict_raw(dict, key);
-    // SAFETY: non-null, and a live CF object owned by `dict`.
+    string_value(dict_raw(dict, key))
+}
+
+#[cfg(target_os = "macos")]
+fn string_value(ptr: *const c_void) -> Option<String> {
+    // SAFETY: non-null, and callers pass a live CF object borrowed from a
+    // dictionary or array they hold.
     if ptr.is_null() || unsafe { CFGetTypeID(ptr) } != CFStringGetTypeID() {
         return None;
     }
     // SAFETY: confirmed the value is a CFString.
     Some(unsafe { &*(ptr as *const CFString) }.to_string())
+}
+
+/// The strings in the array under `key`, or the one string some files have.
+#[cfg(target_os = "macos")]
+fn dict_strings(dict: &CFDictionary, key: &CFString) -> Vec<String> {
+    let ptr = dict_raw(dict, key);
+    // SAFETY: non-null, and a live CF object owned by `dict`.
+    if ptr.is_null() || unsafe { CFGetTypeID(ptr) } != CFArrayGetTypeID() {
+        return string_value(ptr).into_iter().collect();
+    }
+    // SAFETY: confirmed the value is a CFArray.
+    let array = unsafe { &*(ptr as *const CFArray) };
+    (0..array.count())
+        .take(MAX_CREDIT_ITEMS)
+        // SAFETY: the index is below `count`.
+        .filter_map(|i| string_value(unsafe { array.value_at_index(i) }))
+        .collect()
 }
 
 #[cfg(target_os = "macos")]
