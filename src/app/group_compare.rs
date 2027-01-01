@@ -636,18 +636,24 @@ impl App {
 
     /// What Compare shows for the shown photo: the selection it opened on
     /// while the photo is one of those, else the photo's group, as paths
-    /// with the representative's. A selection has no representative, and
-    /// loses a photo once it leaves the folder.
+    /// with the representative's. A selection has no representative. Both
+    /// lose a photo once it leaves the folder: a stack in Apple Photos keeps
+    /// a deleted one on record, in case it is restored there.
     fn compare_set(&self) -> Option<(Vec<PathBuf>, Option<PathBuf>)> {
         let pl = self.playlist.as_ref()?;
+        let present = |p: &PathBuf| pl.index_of_photo(p).is_some();
         if let Some(set) = self.shown_adhoc() {
-            let present = |p: &&PathBuf| pl.index_of_photo(p).is_some();
-            return Some((set.paths.iter().filter(present).cloned().collect(), None));
+            let paths = set.paths.iter().filter(|p| present(p));
+            return Some((paths.cloned().collect(), None));
         }
         let (members, rep) = self.shown_group()?;
         let dir = pl.dir()?;
         Some((
-            members.iter().map(|m| dir.join(m)).collect(),
+            members
+                .iter()
+                .map(|m| dir.join(m))
+                .filter(present)
+                .collect(),
             rep.map(|r| dir.join(r)),
         ))
     }
@@ -974,7 +980,11 @@ impl App {
             .into_iter()
             .map(Path::to_path_buf)
             .collect();
-        self.clear_group_picks();
+        // The user can still tell macOS no, and then the picks stay. The ones
+        // that go leave the pane, so `group_picks` drops them.
+        if !self.deletes_from_photos() {
+            self.clear_group_picks();
+        }
         self.start_delete(paths);
     }
 }
@@ -1690,6 +1700,71 @@ mod tests {
         let (_, prompt) = app.pending_bulk_prompt().unwrap();
         assert_eq!(prompt, (crate::i18n::t().confirm_delete)(2));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(all(target_os = "macos", feature = "apple-photos"))]
+    #[test]
+    fn apple_photos_picks_go_once_macos_says_yes_and_stay_picked_when_it_says_no() {
+        use crate::app::apple_photos::tests::{browsing, until};
+        use crate::apple_photos::kit;
+        use winit::keyboard::KeyCode;
+        let _turn = kit::only(&[
+            ("AAAAAAAA-1/L0/001", "IMG_1.JPG", 20_000),
+            ("BBBBBBBB-2/L0/001", "IMG_2.JPG", 20_001),
+            ("CCCCCCCC-3/L0/001", "IMG_3.JPG", 20_002),
+            ("DDDDDDDD-4/L0/001", "IMG_4.JPG", 20_003),
+            ("EEEEEEEE-5/L0/001", "IMG_5.JPG", 20_004),
+        ]);
+        let left = || -> Vec<String> {
+            let photos = &kit::library().photos;
+            photos.iter().map(|p| p.name.clone()).collect()
+        };
+        let mut app = browsing(5);
+        let named = |name: &str| {
+            let entries = app.playlist.as_ref().unwrap().entries().iter();
+            let shown = |p: &PathBuf| crate::apple_photos::display_name(p);
+            let found = entries
+                .enumerate()
+                .find(|(_, p)| shown(p).as_deref() == Some(name));
+            found.map(|(i, p)| (i, p.clone())).unwrap()
+        };
+        let [one, two, three, four] =
+            ["IMG_1.JPG", "IMG_2.JPG", "IMG_3.JPG", "IMG_4.JPG"].map(named);
+        group_photos(&mut app, &[one.0, two.0, three.0, four.0], one.0);
+        let pos = app.visible.iter().position(|&i| i == one.0).unwrap();
+        app.select_single(pos);
+        app.enter_loupe();
+        act(
+            &mut app,
+            UiAction::ClickRail(crate::app::RailItem::GroupCompare),
+        );
+        pick(&mut app, &two.1, PickHow::Toggle);
+        pick(&mut app, &three.1, PickHow::Toggle);
+
+        kit::library().allow_delete = false;
+        app.handle_key(KeyCode::Delete);
+        assert!(!app.confirm_open(), "no dialog of our own");
+        assert!(app.bulk_delete_running());
+        until(&mut app, "macOS says no", |a| !a.bulk_delete_running());
+        assert_eq!(left().len(), 5);
+        assert_eq!(picks(&app), vec![two.1.clone(), three.1.clone()]);
+
+        kit::library().allow_delete = true;
+        app.handle_key(KeyCode::Delete);
+        until(&mut app, "the picks go", |a| !a.bulk_delete_running());
+        assert_eq!(left(), ["IMG_1.JPG", "IMG_4.JPG", "IMG_5.JPG"]);
+        assert!(picks(&app).is_empty());
+        let (shown, _) = app.pane_members().unwrap();
+        assert_eq!(shown, vec![one.1.clone(), four.1.clone()]);
+
+        act(&mut app, UiAction::DeleteMember(one.1));
+        assert!(!app.bulk_delete_running(), "never the representative");
+        act(&mut app, UiAction::DeleteMember(four.1));
+        assert!(!app.confirm_open(), "a tile's Delete does not ask either");
+        until(&mut app, "the tile's photo goes", |a| {
+            !a.bulk_delete_running()
+        });
+        assert_eq!(left(), ["IMG_1.JPG", "IMG_5.JPG"]);
     }
 
     #[test]
