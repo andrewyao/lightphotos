@@ -449,6 +449,51 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn a_catalog_search_says_it_is_searching_once() {
+        if !crate::app::SEARCH_OFFERED {
+            return;
+        }
+        let mut two = Two::new("results-searching");
+        let says = |app: &mut App| {
+            let painted = settled_at(app, egui::vec2(1200.0, 800.0));
+            let searching = crate::i18n::t().searching;
+            painted.texts().iter().filter(|t| **t == searching).count()
+        };
+        two.app.pretend_search_of("a cat", SearchScope::Catalog);
+        assert_eq!(says(&mut two.app), 1);
+        two.app.pretend_search_of("a cat", SearchScope::Folder);
+        assert_eq!(says(&mut two.app), 1);
+    }
+
+    #[test]
+    fn the_catalog_field_keeps_its_text_when_another_folder_opens() {
+        if !crate::app::SEARCH_OFFERED {
+            return;
+        }
+        let mut two = Two::new("results-keeps-text");
+        let shows = |app: &mut App| settled_at(app, egui::vec2(1200.0, 800.0)).has("a cat");
+        let (a, b) = (two.a[0].clone(), two.b[0].clone());
+        two.search(&[&b]);
+        assert!(shows(&mut two.app));
+        load_folder(&mut two.app, b.parent().unwrap());
+        assert!(shows(&mut two.app));
+        assert_eq!(two.app.search_text(), None, "the search itself is over");
+        load_folder(&mut two.app, a.parent().unwrap());
+        assert!(shows(&mut two.app));
+
+        // The field's own × empties it and leaves the folder open.
+        two.app.search_catalog("");
+        assert!(!shows(&mut two.app));
+        assert_eq!(two.app.open_dir(), a.parent());
+
+        // Esc on the page ends the search, text and all.
+        two.search(&[&b]);
+        two.app.handle_key(KeyCode::Escape);
+        wait_for_folder_store(&mut two.app);
+        assert!(!shows(&mut two.app));
+    }
+
+    #[test]
     fn searching_the_catalog_while_search_is_off_asks_to_turn_it_on() {
         if !crate::app::SEARCH_OFFERED {
             return;

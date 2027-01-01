@@ -11,7 +11,7 @@ use crate::i18n::t;
 const CATALOG_WIDTH: f32 = 260.0;
 const FOLDER_WIDTH: f32 = 200.0;
 
-/// The field's text, and the search that was on when it was last drawn.
+/// The field's text, and what it had searched for when it was last drawn.
 #[derive(Clone, Default)]
 struct Typed {
     text: String,
@@ -67,8 +67,8 @@ fn clear_room(ui: &egui::Ui) -> f32 {
 
 /// A field `width` wide that returns what to search for in `scope`. Enter
 /// searches for what is typed. Esc or the clear button ends the search, which
-/// is empty text. The field follows a search that a command starts or a folder
-/// change ends.
+/// is empty text. The field follows a search that a command starts. Opening a
+/// folder empties the folder's field and leaves the header's text.
 fn field(ui: &mut egui::Ui, app: &App, scope: SearchScope, width: f32) -> Option<String> {
     let t = t();
     let (name, hint) = match scope {
@@ -77,7 +77,7 @@ fn field(ui: &mut egui::Ui, app: &App, scope: SearchScope, width: f32) -> Option
     };
     let id = egui::Id::new(name);
     let mut typed: Typed = ui.data(|d| d.get_temp(id)).unwrap_or_default();
-    let on = app.search_text_in(scope);
+    let on = app.search_field_text(scope);
     if typed.on.as_deref() != on {
         typed = Typed {
             text: on.unwrap_or_default().to_string(),
@@ -161,7 +161,10 @@ pub(super) fn status(ui: &mut egui::Ui, app: &App, out: &mut FrameOutput) {
         }
         weak(ui, line);
     } else if app.searching() && !app.on_results() {
-        weak(ui, t.searching.into());
+        // The header says so for a search of the catalog.
+        if app.search_text_in(SearchScope::Folder).is_some() {
+            weak(ui, t.searching.into());
+        }
     } else {
         if app.search_text().is_some() {
             get_model(ui, app, out);
