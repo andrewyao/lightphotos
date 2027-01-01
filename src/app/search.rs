@@ -97,6 +97,8 @@ mod native {
         /// What the header's field last searched for. It outlives the search
         /// when a folder opens, and goes when the user ends the search.
         catalog_text: Option<String>,
+        /// The photo on the Info page and its labels, read once.
+        photo_labels: Option<(PathBuf, Vec<String>)>,
         /// Holds the text model, so it lives only while a search is on.
         query_pool: Option<QueryPool>,
         /// The last query's id. Never reused, so an answer to a search that
@@ -376,6 +378,10 @@ mod native {
                 .unwrap_or_default();
             let mut landed = false;
             for o in outcomes {
+                if matches!(&self.search.photo_labels, Some((photo, _)) if *photo == o.path) {
+                    self.search.photo_labels = None;
+                    self.request_redraw();
+                }
                 let picked = self
                     .search
                     .job
@@ -790,6 +796,41 @@ mod native {
             self.index_paths(self.search_unindexed().to_vec());
         }
 
+        /// Read the index's labels for the photo on the Info page, when it is
+        /// not the one read last.
+        pub(in crate::app) fn sync_photo_labels(&mut self) {
+            let shown = LABELS_OFFERED && self.search_on() && self.info_open();
+            let Some(photo) = self.selected_path().filter(|_| shown) else {
+                self.search.photo_labels = None;
+                return;
+            };
+            if matches!(&self.search.photo_labels, Some((read, _)) if *read == photo) {
+                return;
+            }
+            let labels = self.search_store().and_then(|s| match s.configs.labels {
+                Some(config) => s
+                    .index
+                    .labels(&photo, photo_key(&photo), config)
+                    .map_err(|e| e.to_string()),
+                None => Ok(None),
+            });
+            let labels = labels.unwrap_or_else(|e| {
+                eprintln!("[search] {}: {e}", photo.display());
+                None
+            });
+            let labels = crate::search::keyword::sure_labels(&labels.unwrap_or_default());
+            self.search.photo_labels = Some((photo, labels));
+        }
+
+        /// What macOS sees in the photo on the Info page, the surest first.
+        /// Empty for one that is not indexed.
+        pub(crate) fn photo_labels(&self) -> &[String] {
+            self.search
+                .photo_labels
+                .as_ref()
+                .map_or(&[], |(_, labels)| labels)
+        }
+
         /// A search out for `text`, as `submit_query` leaves it, with no
         /// worker behind it.
         #[cfg(test)]
@@ -835,6 +876,10 @@ impl App {
         None
     }
 
+    pub(crate) fn photo_labels(&self) -> &[String] {
+        &[]
+    }
+
     pub(crate) fn search_model_progress(&self) -> Option<(u64, u64)> {
         None
     }
@@ -878,6 +923,45 @@ mod tests {
             photos: matches.iter().map(|&i| paths[i].clone()).collect(),
             ..Matches::default()
         }
+    }
+
+    // The App Store build has no search, and only macOS labels photos.
+    #[cfg(target_os = "macos")]
+    #[cfg(not(feature = "app-store"))]
+    #[test]
+    fn the_info_page_has_the_sure_labels_of_the_photo_it_shows() {
+        use crate::jobs::index::{photo_key, Configs};
+        use crate::persist::catalog::{Catalog, CatalogRef};
+        use crate::search::store::SearchStore;
+        let (mut app, dir, paths) = folder_app("photo-labels", 2);
+        let home = crate::app::test_support::temp_folder("photo-labels-catalog");
+        app.catalog = Catalog::create_at(
+            CatalogRef::in_dir(&home, "test").unwrap(),
+            vec![dir.clone()],
+        )
+        .unwrap();
+        let mut store = SearchStore::open(app.catalog.at().path()).unwrap();
+        let config = Configs::open(&store, false).unwrap().labels.unwrap();
+        let labels = [("palm_tree", 0.9), ("sea", 0.5), ("art", 0.1)];
+        let labels = labels.map(|(name, sure)| (name.to_string(), sure));
+        let key = photo_key(&paths[0]).unwrap();
+        store.put_labels(&paths[0], key, config, &labels).unwrap();
+
+        app.select_single(0);
+        app.sync_photo_labels();
+        assert!(app.photo_labels().is_empty(), "the page is closed");
+        app.side_page = SidePage::Info;
+        app.sync_photo_labels();
+        assert_eq!(app.photo_labels(), ["palm tree", "sea"]);
+        app.select_single(1);
+        app.sync_photo_labels();
+        assert!(app.photo_labels().is_empty(), "not indexed");
+        app.select_single(0);
+        app.set_search_on(false);
+        app.sync_photo_labels();
+        assert!(app.photo_labels().is_empty(), "Search is off");
+        let _ = std::fs::remove_dir_all(dir);
+        let _ = std::fs::remove_dir_all(home);
     }
 
     #[test]

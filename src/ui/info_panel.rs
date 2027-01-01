@@ -26,10 +26,12 @@ pub(super) struct InfoGroup {
 /// out. `meta` is `None` until the background read lands, when only the name
 /// is known. `stored` is the location LightPhotos keeps for the photo,
 /// shown with where it came from when the file has no GPS of its own.
+/// `labels` is what the search index says is in the photo.
 fn info_groups(
     path: &Path,
     meta: Option<&ImageMetadata>,
     stored: Option<&GeoTag>,
+    labels: &[String],
 ) -> Vec<InfoGroup> {
     let t = t();
     let name = crate::apple_photos::display_name(path);
@@ -45,6 +47,7 @@ fn info_groups(
             None => (None, None, None),
         },
     };
+    let joined = |list: &[String]| (!list.is_empty()).then(|| list.join(", "));
     let groups = [
         (
             t.info_file,
@@ -57,6 +60,23 @@ fn info_groups(
                 (t.info_modified, m(|m| m.modified.map(date_text))),
             ],
         ),
+        (
+            t.info_description,
+            vec![
+                (t.info_title, m(|m| m.credits.title.clone())),
+                (t.info_caption, m(|m| m.credits.caption.clone())),
+                (
+                    t.info_keywords,
+                    meta.and_then(|m| joined(&m.credits.keywords)),
+                ),
+                (
+                    t.info_creator,
+                    meta.and_then(|m| joined(&m.credits.creators)),
+                ),
+                (t.info_copyright, m(|m| m.credits.copyright.clone())),
+            ],
+        ),
+        (t.info_search, vec![(t.info_recognized, joined(labels))]),
         (
             t.info_camera,
             vec![
@@ -224,7 +244,7 @@ fn draw_info_page(ui: &mut egui::Ui, app: &App) {
             });
         }
     }
-    for group in &info_groups(&path, meta, app.stored_location(&path)) {
+    for group in &info_groups(&path, meta, app.stored_location(&path), app.photo_labels()) {
         form.section(ui, group.title, |ui| {
             for (label, value) in &group.rows {
                 form.row(ui, label, |ui| {
@@ -251,7 +271,7 @@ mod tests {
 
     #[test]
     fn before_metadata_arrives_only_the_file_name_shows() {
-        let groups = info_groups(Path::new("/p/IMG_1.JPG"), None, None);
+        let groups = info_groups(Path::new("/p/IMG_1.JPG"), None, None, &[]);
         assert_eq!(titles(&groups), [t().info_file]);
         assert_eq!(groups[0].rows, [(t().info_name, "IMG_1.JPG".to_string())]);
     }
@@ -285,7 +305,7 @@ mod tests {
             source_size: Some((6000, 4000)),
             ..Default::default()
         };
-        let groups = info_groups(Path::new("/p/IMG_1.JPG"), Some(&meta), None);
+        let groups = info_groups(Path::new("/p/IMG_1.JPG"), Some(&meta), None, &[]);
         assert_eq!(
             groups[0].rows,
             [
@@ -302,7 +322,7 @@ mod tests {
             flash: Some(Flash::DidNotFire),
             ..Default::default()
         };
-        let groups = info_groups(Path::new("a.jpg"), Some(&meta), None);
+        let groups = info_groups(Path::new("a.jpg"), Some(&meta), None, &[]);
         assert_eq!(titles(&groups), [t().info_file, t().info_exposure]);
         assert_eq!(
             groups[1].rows,
@@ -310,6 +330,37 @@ mod tests {
                 (t().info_iso, "200".to_string()),
                 (t().info_flash, t().flash_did_not_fire.to_string()),
             ]
+        );
+    }
+
+    #[test]
+    fn credits_and_labels_have_groups_of_their_own() {
+        let meta = ImageMetadata {
+            credits: crate::decode::image_decode::Credits {
+                caption: Some("Harbour".into()),
+                keywords: vec!["boat".into(), "sea".into()],
+                creators: vec!["Ann".into()],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let labels = ["water".to_string(), "palm tree".to_string()];
+        let groups = info_groups(Path::new("a.jpg"), Some(&meta), None, &labels);
+        assert_eq!(
+            titles(&groups),
+            [t().info_file, t().info_description, t().info_search]
+        );
+        assert_eq!(
+            groups[1].rows,
+            [
+                (t().info_caption, "Harbour".to_string()),
+                (t().info_keywords, "boat, sea".to_string()),
+                (t().info_creator, "Ann".to_string()),
+            ]
+        );
+        assert_eq!(
+            groups[2].rows,
+            [(t().info_recognized, "water, palm tree".to_string())]
         );
     }
 
@@ -323,7 +374,7 @@ mod tests {
             }),
             ..Default::default()
         };
-        let groups = info_groups(Path::new("a.jpg"), Some(&with_alt), None);
+        let groups = info_groups(Path::new("a.jpg"), Some(&with_alt), None, &[]);
         let location = groups
             .iter()
             .find(|g| g.title == t().info_location)
@@ -349,7 +400,7 @@ mod tests {
             }),
             ..Default::default()
         };
-        let groups = info_groups(Path::new("a.jpg"), Some(&no_alt), None);
+        let groups = info_groups(Path::new("a.jpg"), Some(&no_alt), None, &[]);
         let location = groups
             .iter()
             .find(|g| g.title == t().info_location)
@@ -384,6 +435,7 @@ mod tests {
             Path::new("a.jpg"),
             Some(&no_gps),
             Some(&stored),
+            &[],
         ))
         .unwrap();
         assert_eq!(
@@ -412,6 +464,7 @@ mod tests {
                 Path::new("a.jpg"),
                 Some(&no_gps),
                 Some(&tagged),
+                &[],
             ))
             .unwrap();
             assert_eq!(rows.last(), Some(&(t().info_camera_clock, text)));
@@ -430,6 +483,7 @@ mod tests {
             Path::new("a.jpg"),
             Some(&file_gps),
             Some(&stored),
+            &[],
         ))
         .unwrap();
         assert_eq!(rows.len(), 2, "the file's GPS wins, with no source row");

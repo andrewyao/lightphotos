@@ -9,7 +9,7 @@ use std::path::Path;
 
 #[cfg(not(target_os = "macos"))]
 use crate::decode::image_decode::{
-    DecodedImage, DecodedImageFields, Flash, Gps, ImageMetadata, PixelFormat, WhiteBalance,
+    Credits, DecodedImage, DecodedImageFields, Flash, Gps, ImageMetadata, PixelFormat, WhiteBalance,
 };
 
 #[cfg(not(target_os = "macos"))]
@@ -206,6 +206,9 @@ pub fn read_metadata(path: &Path) -> ImageMetadata {
                 fill_from_exif(&mut meta, &exif);
             }
         }
+        if let Ok(reader) = image::ImageReader::open(path) {
+            fill_from_xmp(&mut meta, reader);
+        }
     }
     meta
 }
@@ -217,11 +220,40 @@ pub fn read_metadata(path: &Path) -> ImageMetadata {
 pub fn fill_metadata_from_bytes(meta: &mut ImageMetadata, bytes: &[u8], raw: bool) {
     if raw {
         crate::decode::rawler::fill_raw_metadata_from_bytes(meta, bytes);
-    } else if let Ok(exif) =
-        exif::Reader::new().read_from_container(&mut std::io::Cursor::new(bytes))
-    {
-        fill_from_exif(meta, &exif);
+    } else {
+        if let Ok(exif) = exif::Reader::new().read_from_container(&mut std::io::Cursor::new(bytes))
+        {
+            fill_from_exif(meta, &exif);
+        }
+        fill_from_xmp(meta, image::ImageReader::new(std::io::Cursor::new(bytes)));
     }
+}
+
+/// The credits in the photo's XMP. EXIF's stay where XMP has none.
+#[cfg(not(target_os = "macos"))]
+fn fill_from_xmp<R: std::io::BufRead + std::io::Seek>(
+    meta: &mut ImageMetadata,
+    reader: image::ImageReader<R>,
+) {
+    use image::ImageDecoder;
+    let packet = reader
+        .with_guessed_format()
+        .ok()
+        .and_then(|r| r.into_decoder().ok())
+        .and_then(|mut d| d.xmp_metadata().ok().flatten());
+    let Some(packet) = packet else {
+        return;
+    };
+    let xmp = crate::decode::xmp::credits(&packet);
+    let exif = std::mem::take(&mut meta.credits);
+    let either = |a: Vec<String>, b| if a.is_empty() { b } else { a };
+    meta.credits = Credits {
+        title: xmp.title.or(exif.title),
+        caption: xmp.caption.or(exif.caption),
+        keywords: either(xmp.keywords, exif.keywords),
+        creators: either(xmp.creators, exif.creators),
+        copyright: xmp.copyright.or(exif.copyright),
+    };
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -259,6 +291,13 @@ fn fill_from_exif(meta: &mut ImageMetadata, exif: &exif::Exif) {
     meta.exposure_bias = number(Tag::ExposureBiasValue);
     meta.flash = uint(Tag::Flash).and_then(Flash::from_exif);
     meta.white_balance = uint(Tag::WhiteBalance).and_then(WhiteBalance::from_exif);
+    meta.credits = Credits {
+        caption: text(Tag::ImageDescription),
+        creators: text(Tag::Artist).into_iter().collect(),
+        copyright: text(Tag::Copyright),
+        ..Default::default()
+    }
+    .tidied();
     meta.capture_date = text(Tag::DateTimeOriginal)
         .or_else(|| text(Tag::DateTime))
         .and_then(|s| crate::decode::image_decode::parse_exif_datetime_display(&s));
