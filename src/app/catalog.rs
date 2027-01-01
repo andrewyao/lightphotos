@@ -255,6 +255,7 @@ impl App {
     pub(super) fn switch_catalog(&mut self, catalog: Catalog) {
         self.sync_marks();
         self.close_folder();
+        self.forget_catalog_text();
         self.catalog = catalog;
         self.expanded.clear();
         self.subdirs.clear();

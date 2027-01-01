@@ -94,6 +94,9 @@ mod native {
         download: Option<Download>,
         asking: Option<Asking>,
         query: Option<Query>,
+        /// What the header's field last searched for. It outlives the search
+        /// when a folder opens, and goes when the user ends the search.
+        catalog_text: Option<String>,
         /// Holds the text model, so it lives only while a search is on.
         query_pool: Option<QueryPool>,
         /// The last query's id. Never reused, so an answer to a search that
@@ -227,6 +230,7 @@ mod native {
                 self.search.asking = None;
                 self.cancel_indexing();
                 self.clear_search();
+                self.forget_catalog_text();
             }
             self.request_redraw();
         }
@@ -564,6 +568,7 @@ mod native {
         /// off it asks to turn it on.
         pub(crate) fn search_catalog(&mut self, text: &str) {
             if text.trim().is_empty() {
+                self.forget_catalog_text();
                 if self.search_text_in(SearchScope::Catalog).is_some() {
                     self.enter_grid();
                     self.clear_search();
@@ -608,6 +613,9 @@ mod native {
                 self.set_status(StatusKind::Error, crate::i18n::t().search_failed.into());
                 return;
             };
+            if scope == SearchScope::Catalog {
+                self.search.catalog_text = Some(text.clone());
+            }
             self.search.last_query += 1;
             let id = self.search.last_query;
             pool.submit(QueryRequest {
@@ -694,6 +702,9 @@ mod native {
         /// Show the whole folder again, in the Grid's own order. A catalog
         /// search's page closes.
         pub(crate) fn clear_search(&mut self) {
+            if self.search_text_in(SearchScope::Catalog).is_some() {
+                self.forget_catalog_text();
+            }
             if self.on_results() {
                 self.leave_results();
                 return;
@@ -711,6 +722,20 @@ mod native {
         pub(crate) fn forget_search(&mut self) {
             self.search.query = None;
             self.search.query_pool = None;
+        }
+
+        /// Empty the header's field.
+        pub(in crate::app) fn forget_catalog_text(&mut self) {
+            self.search.catalog_text = None;
+        }
+
+        /// What the field of `scope` searched for last. The header's keeps it
+        /// after a folder opens, though its search is over.
+        pub(crate) fn search_field_text(&self, scope: SearchScope) -> Option<&str> {
+            match scope {
+                SearchScope::Catalog => self.search.catalog_text.as_deref(),
+                SearchScope::Folder => self.search_text_in(scope),
+            }
         }
 
         /// Whether a search is out and the Grid waits for it.
@@ -774,6 +799,9 @@ mod native {
 
         #[cfg(test)]
         pub(in crate::app) fn pretend_search_of(&mut self, text: &str, scope: SearchScope) -> u64 {
+            if scope == SearchScope::Catalog {
+                self.search.catalog_text = Some(text.into());
+            }
             self.search.last_query += 1;
             let id = self.search.last_query;
             self.search.query = Some(Query {
