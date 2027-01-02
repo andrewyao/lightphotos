@@ -526,6 +526,9 @@ pub(crate) struct App {
     /// downloads. See `app/comfy.rs`.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) comfy: comfy::Comfy,
+    /// The Assistant panel and its agent. See `app/assistant.rs`.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) assistant: assistant::Assistant,
     /// Touch Up's Generative brush. See `app/generative.rs`.
     #[cfg(not(target_arch = "wasm32"))]
     generative: generative::Generative,
@@ -822,8 +825,10 @@ pub(crate) struct App {
 
 mod accessors;
 mod adjust;
-mod agent;
+pub(crate) mod agent;
 pub(crate) mod apple_photos;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod assistant;
 #[cfg(not(target_arch = "wasm32"))]
 mod auto_index;
 mod autotone;
@@ -1036,6 +1041,8 @@ impl App {
             patches: fill::PatchStore::new(),
             #[cfg(not(target_arch = "wasm32"))]
             comfy: comfy::Comfy::load(),
+            #[cfg(not(target_arch = "wasm32"))]
+            assistant: assistant::Assistant::load(),
             #[cfg(not(target_arch = "wasm32"))]
             generative: generative::Generative::default(),
             mask_overlay: None,
@@ -2048,6 +2055,8 @@ impl App {
                 ui::UiAction::Fill(action) => self.fill_action(action),
                 #[cfg(not(target_arch = "wasm32"))]
                 ui::UiAction::Comfy(action) => self.comfy_action(action),
+                #[cfg(not(target_arch = "wasm32"))]
+                ui::UiAction::Assistant(action) => self.assistant_action(action),
                 ui::UiAction::ClickRail(item) => self.click_rail(item),
                 ui::UiAction::SetTouchUpRadius(r) => {
                     self.set_touchup_radius(r);

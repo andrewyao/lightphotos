@@ -293,6 +293,8 @@ pub enum UiAction {
     /// Settings ▸ ComfyUI.
     #[cfg(not(target_arch = "wasm32"))]
     Comfy(ComfyAction),
+    #[cfg(not(target_arch = "wasm32"))]
+    Assistant(AssistantAction),
     /// Arms the mask tool for a shape, or puts it down if it is armed.
     ToggleMaskTool(crate::app::MaskKind),
     /// Puts the mask tool down, as a finished draw does.
@@ -420,6 +422,25 @@ pub enum FillAction {
     Delete,
 }
 
+/// What the Assistant panel and its Settings row ask for.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug, PartialEq)]
+pub enum AssistantAction {
+    SetEnabled(bool),
+    /// The header button.
+    Toggle,
+    /// Look for OpenCode again.
+    Retry,
+    GetOpenCode,
+    EditDraft(String),
+    Send,
+    Stop,
+    NewChat,
+    SetModel(String),
+    /// Allow (true) or refuse the command that waits for the user.
+    Answer(bool),
+}
+
 /// What Settings ▸ ComfyUI asks for. A model is named by its file.
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug, PartialEq)]
@@ -538,6 +559,8 @@ pub struct FrameOutput {
     pub actions: Vec<UiAction>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+mod assistant;
 mod develop_panel;
 mod export_panel;
 pub mod font_size;
@@ -582,6 +605,10 @@ pub fn draw(ui: &mut egui::Ui, app: &mut App) -> FrameOutput {
     let mut out = FrameOutput::default();
     app.clear_cell_rects();
     app.show_launch_notice();
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        app.assistant.left_edge = None;
+    }
 
     // Full screen, the Loupe draws only the photo, its toasts and dialogs.
     if app.fullscreen_shown() {
@@ -613,6 +640,11 @@ pub fn draw(ui: &mut egui::Ui, app: &mut App) -> FrameOutput {
     }
     // Presets, Info, Develop and Export are pages of one right-hand panel,
     // inside the rail that switches between them.
+    // The Assistant sits outside the rail, so a page and the chat show at once.
+    #[cfg(not(target_arch = "wasm32"))]
+    if app.assistant.open() {
+        assistant::draw_assistant_panel(ui, app, &mut out);
+    }
     draw_develop_rail(ui, app, true, &mut out);
     if app.export_form_open() {
         draw_export_panel(ui, app, mode == ViewMode::Loupe, &mut out);
@@ -724,6 +756,18 @@ fn app_header(ui: &mut egui::Ui, app: &App, out: &mut FrameOutput) {
                         .clicked()
                     {
                         out.actions.push(UiAction::ToggleSettings);
+                    }
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if app.assistant.enabled() {
+                        let button = egui::Button::selectable(app.assistant.open(), t().assistant);
+                        if ui
+                            .add_enabled(app.has_playlist(), button)
+                            .on_hover_text(t().assistant_tip)
+                            .clicked()
+                        {
+                            out.actions
+                                .push(UiAction::Assistant(AssistantAction::Toggle));
+                        }
                     }
                     if ui.button(t().tour).on_hover_text(t().tour_tip).clicked() {
                         out.actions.push(UiAction::StartTour);

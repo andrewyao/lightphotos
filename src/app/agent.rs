@@ -15,6 +15,8 @@
 use std::path::{Path, PathBuf};
 
 use super::{App, StatusKind};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::command::Photos;
 use crate::command::{Command, CommandError, ExportParams, Outcome};
 use crate::export::metadata::Keep;
 use crate::export::{ExportSettings, ExportTarget, FolderChoice};
@@ -519,8 +521,12 @@ impl App {
         out
     }
 
-    /// An agent's export, held to the anchor and the form's folder.
-    fn agent_export(&mut self, p: ExportParams) -> Result<Outcome, CommandError> {
+    /// What an agent's export would do, held to the anchor and the form's
+    /// folder: the photos and the settings, or why it may not run.
+    fn plan_agent_export(
+        &mut self,
+        p: ExportParams,
+    ) -> Result<(Vec<PathBuf>, ExportSettings, ExportConfine), CommandError> {
         let refuse = |reason: String| CommandError::Failed { reason };
         let cmd = Command::Export(p.clone());
         self.check(&cmd)?;
@@ -544,7 +550,12 @@ impl App {
         ) else {
             return Err(refuse(self.refuse_agent_export()));
         };
-        let paths = self.resolve(&p.photos)?;
+        Ok((self.resolve(&p.photos)?, settings, confine))
+    }
+
+    fn agent_export(&mut self, p: ExportParams) -> Result<Outcome, CommandError> {
+        let refuse = |reason: String| CommandError::Failed { reason };
+        let (paths, settings, confine) = self.plan_agent_export(p)?;
         let pending = self
             .export_with(paths.clone(), Some(settings), Some(&confine))
             .map_err(refuse)?;
@@ -555,11 +566,146 @@ impl App {
         })
     }
 
+    /// Runs a command the Assistant's agent sent, or holds it until the user
+    /// allows it in the panel when no undo would take it back.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn run_from_assistant(
+        &mut self,
+        cmd: Command,
+    ) -> Result<serde_json::Value, CommandError> {
+        if undoes(&cmd) {
+            let out = self.run_from_agent(cmd)?;
+            return Ok(serde_json::to_value(out).unwrap_or_default());
+        }
+        if let Some(why) = self.agent_refusal(&cmd) {
+            return Err(CommandError::Failed { reason: why.into() });
+        }
+        if self.assistant.asking().is_some() {
+            return Err(CommandError::Failed {
+                reason: "the user has not answered the last request yet; end your turn and \
+                         wait for them"
+                    .into(),
+            });
+        }
+        let held = self.hold(cmd)?;
+        self.assistant.ask(held);
+        Ok(serde_json::json!({
+            "waiting_for_user": true,
+            "note": "Nothing has run. The app is asking the user to allow it. End your turn; \
+                     do not send it again.",
+        }))
+    }
+
+    /// `cmd` with everything it would read from the app at run time settled
+    /// now, so what runs is what the user was shown.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn hold(&mut self, cmd: Command) -> Result<Held, CommandError> {
+        self.check(&cmd)?;
+        let folder = self.folder_sel.clone().ok_or(CommandError::NoPhotos)?;
+        let (cmd, what) = match cmd {
+            Command::Export(p) => {
+                let (photos, settings, _) = self.plan_agent_export(p)?;
+                let what = HeldWhat::Export {
+                    photos: photos.len(),
+                    to: match &settings.target {
+                        ExportTarget::Immich => None,
+                        ExportTarget::Folder(FolderChoice::ExportsSubfolder) => {
+                            Some(folder.join(crate::export::EXPORTS_DIR))
+                        }
+                        ExportTarget::Folder(FolderChoice::Custom(dir)) => Some(dir.clone()),
+                    },
+                };
+                let pinned = ExportParams {
+                    photos: Photos::Named(photos),
+                    settings: Some(settings),
+                };
+                (Command::Export(pinned), what)
+            }
+            other => (other, HeldWhat::ClearLocations),
+        };
+        Ok(Held { cmd, folder, what })
+    }
+
+    /// Runs a held command the user allowed. Refused once another folder is
+    /// open: some commands act on the open folder, and the user was shown
+    /// this one.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn run_held(&mut self, held: Held) -> Result<Outcome, CommandError> {
+        if self.folder_sel.as_ref() != Some(&held.folder) {
+            return Err(CommandError::Failed {
+                reason: crate::i18n::t().assistant_folder_changed.into(),
+            });
+        }
+        self.run_from_agent(held.cmd)
+    }
+
     /// Says an agent's export was refused, to the user too, and returns why.
     pub(super) fn refuse_agent_export(&mut self) -> String {
         self.set_status(StatusKind::Error, EXPORT_REFUSED.into());
         self.request_redraw();
         EXPORT_REFUSED.into()
+    }
+}
+
+/// A command waiting for the user's yes.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug)]
+pub(crate) struct Held {
+    cmd: Command,
+    folder: PathBuf,
+    pub(crate) what: HeldWhat,
+}
+
+/// What the user is asked to allow.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug, PartialEq)]
+pub(crate) enum HeldWhat {
+    /// `to` is `None` for an Immich upload.
+    Export {
+        photos: usize,
+        to: Option<PathBuf>,
+    },
+    ClearLocations,
+}
+
+/// Whether the user can take `cmd` back: with Undo, or because it only
+/// changes what the app shows. Every command is named, so a new one gets a
+/// decision here.
+#[cfg(not(target_arch = "wasm32"))]
+fn undoes(cmd: &Command) -> bool {
+    match cmd {
+        Command::Export(_) | Command::ClearGeotags | Command::ImportGpsTracks(_) => false,
+        Command::OpenFolder(_)
+        | Command::NewCatalog(_)
+        | Command::OpenCatalog(_)
+        | Command::SwitchCatalog(_)
+        | Command::AddPresetFolder(_)
+        | Command::SavePreset(_)
+        | Command::View(_)
+        | Command::Zoom(_)
+        | Command::Filter(_)
+        | Command::Sort(_)
+        | Command::Select(_)
+        | Command::Navigate(_)
+        | Command::Rate(_)
+        | Command::Flag(_)
+        | Command::Label(_)
+        | Command::Rotate(_)
+        | Command::Score(_)
+        | Command::Index(_)
+        | Command::Develop(_)
+        | Command::Reset(_)
+        | Command::AutoTone(_)
+        | Command::Monochrome(_)
+        | Command::Crop(_)
+        | Command::AddMask(_)
+        | Command::SetMask(_)
+        | Command::ClearMasks(_)
+        | Command::CopySettings(_)
+        | Command::PasteSettings(_)
+        | Command::Preset(_)
+        | Command::Undo
+        | Command::Redo => true,
     }
 }
 

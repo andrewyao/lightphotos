@@ -4,6 +4,8 @@
 //! `App`, egui frame and renderer against a hidden window, so a check never
 //! touches the desktop and several can run at once. Settings go to a scratch
 //! directory for the run, never the person's own.
+//! A script that opens the Assistant starts the person's own OpenCode, which
+//! keeps the chat with their others.
 //!
 //! A script is one step per line. `#` starts a comment.
 //!
@@ -589,8 +591,12 @@ pub(crate) fn run(args: Args) -> i32 {
         // The run's own settings hold no answer to "Turn on Search?".
         app.set_search_on(true);
     }
+    let (events_tx, events) = std::sync::mpsc::channel();
+    app.assistant
+        .connect(move |event| events_tx.send(event).is_ok());
     let mut driver = Driver {
         app,
+        events,
         steps: args.steps,
         out_dir: args.out_dir,
         size,
@@ -610,6 +616,9 @@ pub(crate) fn run(args: Args) -> i32 {
 
 struct Driver {
     app: App,
+    /// What the Assistant's agent sends. The script holds the event loop, so
+    /// `frame` hands these over itself.
+    events: std::sync::mpsc::Receiver<UserEvent>,
     steps: Vec<Step>,
     out_dir: PathBuf,
     size: (u32, u32),
@@ -733,6 +742,17 @@ impl Driver {
     }
 
     fn frame(&mut self) {
+        while let Ok(event) = self.events.try_recv() {
+            if let UserEvent::Control(request, reply) = event {
+                self.app.answer_control(request, reply);
+            }
+        }
+        self.app.poll_assistant();
+        self.app.poll_control();
+        // An agent's screenshot ends offscreen drawing, which `shot` needs.
+        if let Some(r) = self.app.renderer.as_mut().filter(|r| !r.is_offscreen()) {
+            r.render_offscreen();
+        }
         self.app.pump();
         self.app.redraw();
     }

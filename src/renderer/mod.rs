@@ -244,6 +244,22 @@ pub struct RgbFrame {
 
 #[cfg(not(target_arch = "wasm32"))]
 impl RgbFrame {
+    /// The frame's left `width` pixels, or all of it when it is no wider.
+    pub fn left(mut self, width: u32) -> RgbFrame {
+        if width == 0 || width >= self.width {
+            return self;
+        }
+        let (row, keep) = (self.width as usize * 3, width as usize * 3);
+        self.rgb = self
+            .rgb
+            .chunks_exact(row)
+            .flat_map(|row| &row[..keep])
+            .copied()
+            .collect();
+        self.width = width;
+        self
+    }
+
     pub fn to_png(&self) -> Result<Vec<u8>, String> {
         let mut bytes = Vec::new();
         let mut encoder = png::Encoder::new(&mut bytes, self.width, self.height);
@@ -1185,6 +1201,11 @@ impl Renderer {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         }));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn is_offscreen(&self) -> bool {
+        self.offscreen.is_some()
     }
 
     /// Present to the window again after `render_offscreen`.

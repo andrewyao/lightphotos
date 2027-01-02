@@ -726,6 +726,19 @@ pub(super) fn settings_modal(ui: &egui::Ui, app: &App, out: &mut FrameOutput) {
                     });
                 });
                 #[cfg(not(target_arch = "wasm32"))]
+                if crate::app::assistant::OFFERED {
+                    form.section(ui, t.assistant, |ui| {
+                        form.row(ui, "", |ui| {
+                            let mut on = app.assistant.enabled();
+                            if ui.checkbox(&mut on, t.assistant_enable).changed() {
+                                let set = AssistantAction::SetEnabled(on);
+                                out.actions.push(UiAction::Assistant(set));
+                            }
+                            form::hint(ui, t.assistant_enable_hint);
+                        });
+                    });
+                }
+                #[cfg(not(target_arch = "wasm32"))]
                 if crate::app::COMFY_OFFERED {
                     comfy_settings(ui, app, &form, out);
                 }

@@ -7,13 +7,13 @@ use std::time::Duration;
 use web_time::Instant;
 
 use super::App;
-use crate::shell::control::{Answer, ChannelError, Op, Payload, Reply, Request};
+use crate::shell::control::{Answer, ChannelError, Op, Origin, Payload, Reply, Request};
 
 /// Requests the frame loop answers later.
 #[derive(Default)]
 pub(crate) struct Pending {
     #[cfg(not(target_arch = "wasm32"))]
-    shots: Vec<Reply>,
+    shots: Vec<(Reply, Origin)>,
     waits: Vec<(Reply, Instant)>,
 }
 
@@ -32,20 +32,39 @@ fn json(value: impl serde::Serialize) -> Answer {
 impl App {
     /// Dropping `reply` unanswered tells the transport nothing ran.
     pub(crate) fn answer_control(&mut self, request: Request, reply: Reply) {
-        let Request { op, expires } = request;
+        let Request {
+            op,
+            origin,
+            expires,
+        } = request;
         let now = Instant::now();
         if now >= expires {
             return;
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Origin::Assistant { chat } = origin {
+            if !self.assistant_may_act(chat) {
+                let reason = "the user closed this chat; stop here".into();
+                let _ = reply.send(Err(ChannelError::Failed { reason }.into()));
+                return;
+            }
+        }
         // A result shows in the window even with no input to wake it.
         self.request_redraw();
         let answer = match op {
-            Op::Run(cmd) => self.run_from_agent(*cmd).map_err(Into::into).and_then(json),
+            Op::Run(cmd) => match origin {
+                Origin::External => self.run_from_agent(*cmd).map_err(Into::into).and_then(json),
+                #[cfg(not(target_arch = "wasm32"))]
+                Origin::Assistant { .. } => self
+                    .run_from_assistant(*cmd)
+                    .map_err(Into::into)
+                    .and_then(json),
+            },
             Op::Commands => json(self.agent_listing()),
             Op::State => json(self.agent_state()),
             Op::List => json(self.agent_list()),
             #[cfg(not(target_arch = "wasm32"))]
-            Op::Screenshot => return self.control.shots.push(reply),
+            Op::Screenshot => return self.control.shots.push((reply, origin)),
             Op::Wait(timeout) => {
                 return self
                     .control
@@ -60,12 +79,12 @@ impl App {
     /// returns how soon to call again.
     pub(crate) fn poll_control(&mut self) -> Option<Duration> {
         #[cfg(not(target_arch = "wasm32"))]
-        for reply in std::mem::take(&mut self.control.shots) {
+        for (reply, origin) in std::mem::take(&mut self.control.shots) {
             // Checked as the picture is taken: a request on another
             // connection may have changed the folder since this one came.
             let answer = match self.screenshot_shows_outside() {
                 Some(reason) => Err(ChannelError::Failed { reason }.into()),
-                None => self.screenshot(),
+                None => self.screenshot(origin),
             };
             let _ = reply.send(answer);
         }
@@ -100,9 +119,10 @@ impl App {
     }
 
     /// Draws one frame into an offscreen target and reads it back, then
-    /// presents to the window again.
+    /// presents to the window again. The assistant gets the part beside its
+    /// own panel: the photo and the controls, not the chat.
     #[cfg(not(target_arch = "wasm32"))]
-    fn screenshot(&mut self) -> Answer {
+    fn screenshot(&mut self, origin: Origin) -> Answer {
         let Some(renderer) = self.renderer.as_mut() else {
             let reason = "no screenshot: the window is not ready yet".into();
             return Err(ChannelError::Failed { reason }.into());
@@ -115,6 +135,15 @@ impl App {
             frame
         });
         self.request_redraw();
+        let beside = match origin {
+            #[cfg(not(target_arch = "wasm32"))]
+            Origin::Assistant { .. } => self.assistant_panel_left(),
+            Origin::External => None,
+        };
+        let frame = frame.map(|frame| match beside {
+            Some(left) => frame.left(left),
+            None => frame,
+        });
         frame.map(Payload::Frame).ok_or_else(|| {
             let reason = "no screenshot: the frame could not be read back".into();
             ChannelError::Failed { reason }.into()
@@ -129,7 +158,11 @@ mod tests {
 
     fn live(op: Op) -> Request {
         let expires = Instant::now() + Duration::from_secs(60);
-        Request { op, expires }
+        Request {
+            op,
+            origin: Origin::External,
+            expires,
+        }
     }
 
     fn json_of(answer: Answer) -> Result<serde_json::Value, String> {
@@ -180,6 +213,7 @@ mod tests {
             crate::command::Command::parse(r#"{"id":"view.mode","params":{"mode":"loupe"}}"#);
         let expired = |op| Request {
             op,
+            origin: Origin::External,
             expires: Instant::now(),
         };
         for op in [

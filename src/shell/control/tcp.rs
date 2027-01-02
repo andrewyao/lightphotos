@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! `--control <port>`: the loopback TCP transport. Off unless the flag is
-//! given, and bound to 127.0.0.1 only.
+//! given or the Assistant panel starts its agent, and bound to 127.0.0.1 only.
 //!
 //! Each TCP connection carries one JSON request per line and gets one JSON
 //! reply per line. A connection signs in first, and each side proves it
@@ -35,7 +35,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 use winit::event_loop::EventLoopProxy;
 
-use super::{Answer, ChannelError, Failure, Op, Payload, Reply, Request, DEFAULT_WAIT};
+use super::{Answer, ChannelError, Failure, Op, Origin, Payload, Reply, Request, DEFAULT_WAIT};
 use crate::command::Command;
 use crate::shell::macos_delegate::UserEvent;
 use lightphotos::control_auth::{self, Side};
@@ -93,6 +93,44 @@ pub(crate) fn start(port: u16, proxy: EventLoopProxy<UserEvent>) -> Result<(), S
     )?;
     eprintln!("{}", listening_line(port, &token, generated));
     Ok(())
+}
+
+/// One Assistant chat's own channel: a free port and a token, neither
+/// printed. Dropping it stops the listening.
+pub(crate) struct AssistantChannel {
+    pub(crate) port: u16,
+    pub(crate) token: String,
+    open: Arc<AtomicBool>,
+}
+
+impl Drop for AssistantChannel {
+    fn drop(&mut self) {
+        self.open.store(false, Ordering::Release);
+        // The listener sits in `accept`; a connection wakes it to see that.
+        let _ = TcpStream::connect((Ipv4Addr::LOCALHOST, self.port));
+    }
+}
+
+pub(crate) fn start_for_assistant(
+    chat: u64,
+    send: impl Fn(Request, Reply) -> bool + Clone + Send + 'static,
+) -> Result<AssistantChannel, String> {
+    let token = new_token()?;
+    let open = Arc::new(AtomicBool::new(true));
+    let port = listen_while(
+        Arc::clone(&open),
+        0,
+        token.clone(),
+        (IDLE_TIMEOUT, SIGN_IN_TIMEOUT, WRITE_TIMEOUT),
+        move |request, reply| {
+            let request = Request {
+                origin: Origin::Assistant { chat },
+                ..request
+            };
+            send(request, reply)
+        },
+    )?;
+    Ok(AssistantChannel { port, token, open })
 }
 
 /// The token, and whether the app made it rather than reading it from
@@ -203,6 +241,20 @@ impl Session {
 fn listen<A>(
     port: u16,
     token: String,
+    limits: (Duration, Duration, Duration),
+    app: A,
+) -> Result<u16, String>
+where
+    A: Fn(Request, Reply) -> bool + Clone + Send + 'static,
+{
+    listen_while(Arc::new(AtomicBool::new(true)), port, token, limits, app)
+}
+
+/// [`listen`] until `running` turns false and one more connection comes.
+fn listen_while<A>(
+    running: Arc<AtomicBool>,
+    port: u16,
+    token: String,
     (idle, sign_in, write): (Duration, Duration, Duration),
     app: A,
 ) -> Result<u16, String>
@@ -218,6 +270,9 @@ where
         .name("control-listen".into())
         .spawn(move || {
             for stream in listener.incoming() {
+                if !running.load(Ordering::Acquire) {
+                    return;
+                }
                 match stream {
                     Ok(stream) => {
                         accept(stream, &token, &open, (idle, sign_in, write), app.clone())
@@ -803,6 +858,37 @@ mod tests {
         );
         assert_eq!(replies[0]["ok"], true);
         assert_eq!(replies[1]["ok"], false);
+    }
+
+    #[test]
+    fn an_assistants_channel_marks_its_chat_and_closes_with_it() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let channel = start_for_assistant(3, move |request, reply| {
+            let _ = tx.send(request.origin);
+            fake_app(request, reply)
+        })
+        .unwrap();
+        let port = channel.port;
+        let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+        let mut replies = BufReader::new(stream.try_clone().unwrap());
+        let mut say = |line: String| -> Value {
+            writeln!(stream, "{line}").unwrap();
+            let mut reply = String::new();
+            replies.read_line(&mut reply).unwrap();
+            serde_json::from_str(&reply).unwrap()
+        };
+        let hello = say(hello(CLIENT));
+        let server = hello["result"]["nonce"].as_str().unwrap();
+        let mac = control_auth::mac_hex(&channel.token, Side::Client, CLIENT, server);
+        assert_eq!(say(format!(r#"{{"op":"auth","mac":"{mac}"}}"#))["ok"], true);
+        say(request("state"));
+        assert_eq!(rx.try_recv(), Ok(Origin::Assistant { chat: 3 }));
+        drop(channel);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while TcpStream::connect((Ipv4Addr::LOCALHOST, port)).is_ok() {
+            assert!(Instant::now() < deadline, "still listening");
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 
     #[test]

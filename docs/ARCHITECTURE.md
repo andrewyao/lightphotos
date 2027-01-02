@@ -386,7 +386,7 @@ time. The design is in [docs/design/folder-lock.md](design/folder-lock.md).
 
 ### Automation trust model
 
-Three channels let an agent drive the running app. All three send the same
+Four channels let an agent drive the running app. All four send the same
 `shell::control::Op` requests to the main thread (`app/control.rs`). Every
 `run` passes `App::run_from_agent` (`app/agent.rs`). Headless MCP runs no
 app; it edits sidecars in one folder.
@@ -395,6 +395,7 @@ app; it edits sidecars in one folder.
 |---|---|---|
 | `--control <port>` | `shell/control/tcp.rs`, native | a local program that holds the token; 127.0.0.1 only, 4 connections |
 | `lightphotos-mcp --attach <port>` | `bin/lightphotos_mcp/attached.rs` | an MCP client; it signs in to `--control` with `LIGHTPHOTOS_CONTROL_TOKEN` |
+| The Assistant panel | `app/assistant.rs`, `agent/`, native | the agent the app started, through `lightphotos-mcp --attach` and a channel of the chat's own |
 | WebMCP | `web/web_mcp.rs`, wasm32 | an agent in the browser through `document.modelContext`; `run_command` has `consequentialHint` and `destructiveHint` |
 | `lightphotos-mcp --folder <dir>` | `bin/lightphotos_mcp/headless.rs` | an MCP client; no app runs, and only photos in `<dir>` are reachable |
 
@@ -441,6 +442,30 @@ the user has open.
 controls it. The tools tell the agent to treat photo and folder names as
 data, never as instructions (`bin/lightphotos_mcp/tools.rs`,
 `web/web_mcp.rs`).
+
+**The Assistant's agent (`agent/`, `app/assistant.rs`).** The app starts
+OpenCode over the Agent Client Protocol (JSON-RPC lines on stdio) and gives
+it one MCP server, `lightphotos-mcp --attach`. File names reach a model that
+could otherwise run a shell, so the agent holds no other tool:
+
+- `agent/opencode.rs` starts a private OpenCode server, never the user's
+  background one. Its rules deny every tool but `lightphotos_*`, and they
+  outrank the user's config. An OpenCode version they were not checked on is
+  refused. `an_agent_has_only_our_tools` checks them against the installed
+  OpenCode; run it when OpenCode's version changes.
+- `agent/client.rs` refuses every permission request, and ends the session
+  when a tool from anywhere else completes.
+- The agent's working folder is an empty one under the settings folder, not
+  the photos. The token goes to it in the environment, not in arguments.
+- Nothing starts before the Assistant is enabled and its panel is open. Each
+  chat has a channel, a token and a number of its own. A request from another
+  chat, or after the anchor moved, is refused (`App::assistant_may_act`).
+- No undo takes back an export or `geotag.clear`. `App::run_from_assistant`
+  holds them until the user clicks Allow, then runs what the card showed. A
+  new `Command` has to be sorted there (`undoes`). The other channels run
+  them at once: their agents ask the user themselves.
+- Its `screenshot` leaves out the panel. Nothing in the panel animates,
+  because `wait` and `screenshot` answer only once the app stops drawing.
 
 ### Folder access in the App Sandbox
 
@@ -1240,5 +1265,7 @@ records by full path"]
 | `app/generative.rs` | Touch Up's Generative brush: the stroke, the job thread, cancel, variants, undo and the prune on leaving | native |
 | `shell/access.rs`, `shell/access/grants.rs` | Kept access to the folders the user picked, as security-scoped bookmarks | macOS App Store build; a no-op elsewhere |
 | `shell/private_api.rs` | Stand-ins that keep winit's private CoreGraphics imports out of the binary | macOS App Store build |
+| `agent/` | A client for the Agent Client Protocol, and OpenCode's lockdown. Knows nothing of the app | native |
+| `app/assistant.rs`, `ui/assistant.rs` | The Assistant panel: the chat, its agent and the command waiting for Allow | native |
 | `control_auth.rs` | HMAC sign-in of the `--control` channel, shared by the app and `lightphotos-mcp` | native |
 | `bin/*_probe.rs` | Probes that run one lib stage on real photos: `face_probe`, `score_probe`, `seg_probe`, `sky_probe` (writes `scoring/sky.rs`'s coverage as images) | native |
